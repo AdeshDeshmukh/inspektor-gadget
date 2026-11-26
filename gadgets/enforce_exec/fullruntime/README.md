@@ -144,19 +144,21 @@ byte up to `error`, then `exec_class`, `scope`, `exec_id`, `pass`,
   pass that never reaches a policy program (ENTRY, a failed open or reader
   begin, a pending or terminal fault, a failed transfer) emits its one fault
   event from the `bprm_check_security` program; it usually has no receipt,
-  so its `generation` and `scope` are 0 and the consumer attributes it by
-  `cgroup` to the binding's committed publication (SUB-10297). It carries
+  so the program takes `generation` and `scope` from the pass's route claim
+  instead: the consumer routes it like any other event (SUB-10297). It carries
   the exec file's path when known (best effort, for the report only:
   `bpf_path_d_path` of `bprm->file`, absolute, at most 255 bytes, not
   anchored or walked to the root like the pass facts; a deleted file keeps
   the " (deleted)" suffix), else `path_result` -1. A fork refusal emits no
   event.
 - **Verdict.** `deny && mode == 2` is exactly the LSM denial. `error` is
-  0..3: an Audit UNKNOWN fact is `error 0` with `uncertain 1`; a Strict
+  0..4: an Audit UNKNOWN fact is `error 0` with `uncertain 1`; a Strict
   UNKNOWN fact (`error 2`) or role conflict (`error 3`) reports the class
   verdict `deny 1 mode 2`. Faults (user decision D1): Strict `deny 1 mode 2
   error 1`, Audit `deny 1 mode 1 error 1`, `pass` 4294967295, every
-  `facts_unknown` bit. A prior LSM denial emits nothing.
+  `facts_unknown` bit. A fault whose pass was ENTRY (a task with no TASK, a
+  runtime entry refused by design) has `error 4` (`SE_VERDICT_ERROR_ENTRY`)
+  instead of 1 (SUB-10297). A prior LSM denial emits nothing.
 - **Delivery never decides a verdict.** The verdict is computed before the
   event is reserved; a full ring loses the event (`KernelEventCounters`
   `Lost`), which labels the node Degraded only (D2), never NotReady.

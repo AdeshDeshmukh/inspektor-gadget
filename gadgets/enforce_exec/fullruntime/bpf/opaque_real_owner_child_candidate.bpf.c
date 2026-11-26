@@ -52,6 +52,13 @@
 #ifdef ENFORCE_EXEC_POOL_OPAQUE_PRODUCT_PUBLISHER_CANDIDATE
 #define SE_VERDICT_EVENTS 1
 #endif
+/* SUB-10297: the route identity of an owned pass that no policy program
+ * evaluated (begin_core bit 64), for its fault event: the claim's scope and
+ * generation, and whether it was ENTRY (no TASK key). */
+struct se_unevaluated_id {
+	__u64 scope, generation;
+	__u32 entry, set;
+};
 #if defined(ENFORCE_EXEC_POOL_OPAQUE_PASS_FACTS_WITNESS) && \
 	!defined(ENFORCE_EXEC_POOL_OPAQUE_PASS_FACTS_CANDIDATE)
 #error "the per-pass fact witness requires the per-pass exec facts"
@@ -5820,13 +5827,22 @@ se_verdict_emit(void *ctx __attribute__((btf_decl_tag("arg:ctx"))),
  * not anchored or walked to the root like the pass facts (shared_pass_facts.h
  * H1), and a deleted file keeps d_path's " (deleted)" suffix. Otherwise
  * path_result stays -1. bprm is the bprm_check argument (trusted, as for
- * real_owner_pass_facts). */
+ * real_owner_pass_facts). id carries the pass's route scope and generation
+ * (so the event routes without a receipt) and its ENTRY flag (error
+ * SE_VERDICT_ERROR_ENTRY instead of FE_INVALID). */
 __attribute__((noinline)) int
 se_verdict_emit_unevaluated(void *ctx __attribute__((btf_decl_tag("arg:ctx"))),
-			    struct linux_binprm *bprm __arg_trusted, __u32 info)
+			    struct linux_binprm *bprm __arg_trusted,
+			    const struct se_unevaluated_id *id, __u32 info)
 {
 	struct se_verdict_meta meta;
 	se_verdict_meta_of(ctx, info, &meta);
+	/* The pass's route identity (begin_core's claim): the consumer routes
+	 * the event like any other, also without a receipt (SUB-10297). */
+	if (id && id->set) {
+		meta.scope = id->scope;
+		meta.generation = id->generation;
+	}
 	struct shared_verdict_event *event = bpf_ringbuf_reserve(
 		&opaque_real_verdict_events, sizeof(*event), 0);
 	if (!event) {
@@ -5835,6 +5851,9 @@ se_verdict_emit_unevaluated(void *ctx __attribute__((btf_decl_tag("arg:ctx"))),
 	}
 	if (se_verdict_event_fill(event, 0, 0, &meta))
 		se_verdict_count(SE_VERDICT_OBSERVATION_ERRORS);
+	/* A runtime entry refused by design, not an engine fault. */
+	if (id && id->set && id->entry)
+		event->error = SE_VERDICT_ERROR_ENTRY;
 	struct file *file = bprm->file;
 	if (file) {
 		int n = bpf_path_d_path(&file->f_path, event->path,
@@ -7712,7 +7731,8 @@ static __attribute__((noinline)) int real_owner_d1_preclass_fault(void)
 }
 #endif
 static __attribute__((noinline)) int
-real_owner_reader_begin_core(struct linux_binprm *bprm, int terminal_fault)
+real_owner_reader_begin_core(struct linux_binprm *bprm, int terminal_fault,
+			     struct se_unevaluated_id *id)
 {
 	if (!real_owner_image_configured())
 		return 0;
@@ -7929,8 +7949,16 @@ real_owner_reader_begin_core(struct linux_binprm *bprm, int terminal_fault)
 	 * a failed open or reader begin, a pending or terminal fault, a failed
 	 * transfer) still gets its one fault event (64), emitted by the LSM
 	 * program: Strict denies it and Audit leaves it unevaluated. */
-	if ((result & 6) != 6)
+	if ((result & 6) != 6) {
 		result |= 64;
+		if (id) {
+			id->scope = claim.scope;
+			id->generation = claim.generation;
+			id->entry = !terminal_fault && !pending_terminal &&
+				    !bpf_map_lookup_elem(&se_opaque_keys, &key);
+			id->set = 1;
+		}
+	}
 #endif
 	return result;
 }
@@ -7962,7 +7990,7 @@ long BPF_PROG(opaque_real_owner_reader_begin_probe, struct linux_binprm *bprm,
 		}
 		if (continuation == 2 ||
 		    (continuation == 4 &&
-		     (real_owner_reader_begin_core(bprm, 1) & 1))) {
+		     (real_owner_reader_begin_core(bprm, 1, 0) & 1))) {
 			asm volatile("" ::: "memory");
 			return -1L;
 		}
@@ -7986,7 +8014,9 @@ long BPF_PROG(opaque_real_owner_reader_begin_probe, struct linux_binprm *bprm,
 	if (real_owner_image_configured() && real_owner_source_terminal_drain())
 		terminal_fault |= 1;
 #endif
-	int result = real_owner_reader_begin_core(bprm, terminal_fault);
+	struct se_unevaluated_id unevaluated = {};
+	int result =
+		real_owner_reader_begin_core(bprm, terminal_fault, &unevaluated);
 #ifdef ENFORCE_EXEC_POOL_OPAQUE_INTERP_CONTINUATION_CANDIDATE
 	if (result & 16) {
 		/* The class is the capsule's frozen ORIGINAL class. A graph miss
@@ -8060,7 +8090,7 @@ long BPF_PROG(opaque_real_owner_reader_begin_probe, struct linux_binprm *bprm,
 	 * ran for it (begin_core bit 64), with the exec file's path. */
 	if (result & 64)
 		(void)se_verdict_emit_unevaluated(
-			ctx, bprm,
+			ctx, bprm, &unevaluated,
 			SE_VERDICT_INFO(result & 1 ? 2 : 1, SE_VERDICT_FAULT,
 					SE_VERDICT_INFO_PASS_UNKNOWN));
 #endif

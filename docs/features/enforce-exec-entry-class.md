@@ -11,7 +11,10 @@ intended outcome, not an engine fault.
 - An exec or a fork on an owned route by a task with no TASK key
   (`se_opaque_keys`) counts in the ENTRY cell (`FailClosedRateEntry`).
 - ENTRY is reported apart and never added to Total, so it never makes the node
-  Degraded or NotReady.
+  Degraded or NotReady through the rate. It stays visible: the ENTRY count is
+  in the fail-closed health, and each refused exec has its fault event. A
+  managed task that lost its TASK (for example across an agent restart) would
+  also land in ENTRY; the restart fence work must keep that case a fault.
 - A failed parent open while a TASK exists stays a fault in Total: open-parent
   for an exec, source refusal for a fork.
 
@@ -24,8 +27,11 @@ refusal, so one `kubectl exec` that forked could push the node's rate over
 An owned exec pass that never reaches a policy program (ENTRY, a failed open
 or reader begin, a pending or terminal fault, a failed transfer) emits one
 fault event from `bprm_check_security`: Strict `deny 1 mode 2 error 1`, Audit
-`deny 1 mode 1 error 1`, pass unknown. It usually has no exec receipt, so its
-`generation` and `scope` are 0; the consumer attributes it by `cgroup`. It
+`deny 1 mode 1 error 1`, pass unknown. For ENTRY the error is 4
+(`SE_VERDICT_ERROR_ENTRY`), so a consumer can tell a runtime entry refused by
+design from an engine fault. It usually has no exec receipt, so its
+`generation` and `scope` come from the pass's route claim; the consumer routes
+it like any other event, binding identity included. It
 carries the exec file's resolved path when known (best effort: absolute, at
 most 255 bytes, from the exec'ing task's root, not checked against the
 binding's root like the pass facts), else `path_result` -1. A fork refusal

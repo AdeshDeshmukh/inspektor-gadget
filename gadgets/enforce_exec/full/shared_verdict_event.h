@@ -86,6 +86,11 @@ const volatile __u64 se_verdict_load_epoch = SE_VERDICT_LOAD_EPOCH_INIT;
 #define SE_VERDICT_FS_ALL (FE_TMPFS | FE_MEMFD | FE_DELETED | FE_OVERLAY)
 #define SE_VERDICT_PASS_UNKNOWN 0xffffffffU
 
+/* error of a fault event whose pass was ENTRY: a task with no TASK (a
+ * runtime entry such as kubectl exec) refused by design, not an engine
+ * fault (SUB-10297). Faults are otherwise FE_INVALID. */
+#define SE_VERDICT_ERROR_ENTRY 4U
+
 /* Event kinds of struct se_verdict_meta. */
 #define SE_VERDICT_DECISION 0U
 #define SE_VERDICT_FAULT 1U

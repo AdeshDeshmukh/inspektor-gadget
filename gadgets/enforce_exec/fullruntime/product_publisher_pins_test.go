@@ -284,8 +284,12 @@ func TestProductPublisherSourcePins(t *testing.T) {
 		"if (real_owner_child_open_parent(&parent) != SE_OL_OK) {\n\t\t__u64 parent_key = (__u64)bpf_get_current_task_btf();\n" +
 			"\t\treturn bpf_map_lookup_elem(&se_opaque_keys, &parent_key) ? -1 :\n\t\t\t\t\t\t\t\t\t   -3;\n\t}\n#else",
 		"if (result == -3) {\n\t\tSE_FAIL_CLOSED_RATE(REAL_OWNER_RATE_ENTRY);\n\t\t(void)real_owner_child_release_claim(&claim);\n\t\treturn -1;\n\t}",
-		"if ((result & 6) != 6)\n\t\tresult |= 64;\n#endif\n\treturn result;\n}",
-		"if (result & 64)\n\t\t(void)se_verdict_emit_unevaluated(\n\t\t\tctx, bprm,\n\t\t\tSE_VERDICT_INFO(result & 1 ? 2 : 1, SE_VERDICT_FAULT,\n" +
+		"if ((result & 6) != 6) {\n\t\tresult |= 64;\n\t\tif (id) {\n\t\t\tid->scope = claim.scope;\n\t\t\tid->generation = claim.generation;\n" +
+			"\t\t\tid->entry = !terminal_fault && !pending_terminal &&\n\t\t\t\t    !bpf_map_lookup_elem(&se_opaque_keys, &key);\n\t\t\tid->set = 1;\n\t\t}\n\t}\n#endif\n\treturn result;\n}",
+		// The fault event takes the claim's route identity and flags ENTRY.
+		"if (id && id->set) {\n\t\tmeta.scope = id->scope;\n\t\tmeta.generation = id->generation;\n\t}",
+		"if (id && id->set && id->entry)\n\t\tevent->error = SE_VERDICT_ERROR_ENTRY;",
+		"if (result & 64)\n\t\t(void)se_verdict_emit_unevaluated(\n\t\t\tctx, bprm, &unevaluated,\n\t\t\tSE_VERDICT_INFO(result & 1 ? 2 : 1, SE_VERDICT_FAULT,\n" +
 			"\t\t\t\t\tSE_VERDICT_INFO_PASS_UNKNOWN));\n#endif\n\tif (result & 1) {",
 		// The unevaluated fault keeps only an absolute d_path of at most
 		// 255 bytes; anything else leaves path_result -1.
