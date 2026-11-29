@@ -587,11 +587,11 @@ func TestSharedRefusedAdoptionsFreeSlotsWhileBound(t *testing.T) {
 	}
 	thirdSlot := third.Inspect().RouteSlot
 	for _, refused := range []*BindingSession{strict, audit} {
-		if s, err := n.Bind(t.Context(), SharedBindingConfig{CgroupID: refused.cgroup, InitHostPID: 1, Acquire: lease}); s != nil || !errors.Is(err, ErrSharedBindingWithdrawn) {
-			t.Fatalf("rebind of refused cgroup %d: %v %v", refused.cgroup, s, err)
-		}
 		if err := refused.Remove(t.Context(), 1); err != nil {
 			t.Fatalf("Remove of refused cgroup %d: %v", refused.cgroup, err)
+		}
+		if s, err := n.Bind(t.Context(), SharedBindingConfig{CgroupID: refused.cgroup, InitHostPID: 1, Acquire: lease}); s != nil || !errors.Is(err, ErrSharedBindingWithdrawn) {
+			t.Fatalf("rebind of refused cgroup %d: %v %v", refused.cgroup, s, err)
 		}
 	}
 	n.mu.Lock()
