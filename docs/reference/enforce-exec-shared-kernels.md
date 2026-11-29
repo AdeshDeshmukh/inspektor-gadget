@@ -83,7 +83,9 @@ limits" and "Host contract"):
   witness;
 - bind and publish before the container's init forks or execs; a Strict
   adoption refusal must fail the container start or report the binding
-  unprotected (NotReady);
+  unprotected (NotReady). A refused binding gives its slot back once its
+  route is released (Audit at once, Strict when its cgroup is empty), also
+  before the host removes it;
 - withdrawal (including `Remove`) is terminal for that cgroup on the node,
   and the Audit/Strict mode cannot change on a running container: both need
   a new container;

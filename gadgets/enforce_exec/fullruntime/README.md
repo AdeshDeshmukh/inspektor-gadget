@@ -1211,7 +1211,10 @@ per-node counters by reason, `AdoptionStuck` included) and `Ready`
 
 `Remove` never withdraws a slot whose adoption was refused: a withdrawn route
 allows every remaining task. It reports withdraw pending, and only the
-slot's poller releases it.
+slot's poller releases it. The release frees the slot and its binding
+capacity at once, also while the refused session is still bound: a host
+that keeps the binding until its container ends does not hold one of the
+node's two slots for the container's whole life.
 
 A normal `Remove` withdraws the route, then recycles it in the background,
 retrying while TASK credits are still held, and frees the slot for reuse.

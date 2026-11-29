@@ -35,8 +35,8 @@ type sharedPhysicalScope struct {
 	// scopes, remembered only in NodeEnforcer.withdrawnCgroups.
 	retired bool
 	// released: the poller withdrew and recycled this account's refused
-	// adoption while its session was still bound; Remove then frees the slot
-	// without a withdrawal (releasedAdoptionSlot).
+	// adoption and freed its slot (releasedAdoptionSlot); Remove has nothing
+	// left to withdraw.
 	released bool
 }
 
@@ -409,19 +409,6 @@ func (s *BindingSession) removePhysicalSession(ctx context.Context, generation u
 	delete(s.node.bindings, s.cgroup)
 	s.removed = true
 	s.node.mu.Unlock()
-	// Race with the refused adoption's release callback
-	// (releasedAdoptionSlot): it sets released (account lock) and then looks
-	// for the binding (node lock); this deletes the binding (node lock) and
-	// then reads released (account lock). At least one side sees the
-	// other's write, so the slot is always freed (freeRecycledSlot is
-	// idempotent when both do).
-	s.account.mu.Lock()
-	released = s.account.released
-	slot := s.account.native.slot
-	s.account.mu.Unlock()
-	if released {
-		s.node.freeRecycledSlot(s.account, slot)
-	}
 	return nil
 }
 
