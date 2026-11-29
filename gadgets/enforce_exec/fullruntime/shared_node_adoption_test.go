@@ -575,6 +575,12 @@ func TestSharedRefusedAdoptionsFreeSlotsWhileBound(t *testing.T) {
 	}
 	threads.set(nil, true) // the Strict container exited
 	waitFor(t, "Strict slot free while bound", func() bool { return slotFree(strictSlot) })
+	for _, refused := range []*BindingSession{strict, audit} {
+		// Its slot is gone, but the session is still terminal.
+		if _, err := refused.Publish(t.Context(), SharedBindingPolicy{Class: 2, Fallback: 2, Rules: 1}); !errors.Is(err, ErrSharedBindingWithdrawn) {
+			t.Fatalf("re-publish of released cgroup %d: %v", refused.cgroup, err)
+		}
+	}
 
 	cmd.mu.Lock()
 	cmd.verifyCode, cmd.routeAdopting = sharedProductOK, false
