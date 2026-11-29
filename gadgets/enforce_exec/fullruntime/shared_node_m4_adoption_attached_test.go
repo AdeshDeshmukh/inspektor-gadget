@@ -931,3 +931,99 @@ func TestSharedNodeM4PublishFaultInjector(t *testing.T) {
 		t.Fatalf("adopt state after the clean publication %+v", st)
 	}
 }
+
+// TestSharedNodeM4RefusedAdoptionsFreeSlotsAttached (IG #44, on the real
+// product publisher): two containers whose init forked before the binding
+// was live (a background child of the init: another tgid in the cgroup)
+// are refused AdoptionIdentity, one Strict and one Audit, and both sessions
+// stay bound (the host keeps a binding while its container lives). The
+// Audit container keeps running; the Strict one exits. Once each refused
+// route is released (anchor FREE), its slot is free: a third container on
+// the node binds, publishes Strict and is adopted, although the node has
+// only two route slots and the refused sessions are not removed yet.
+func TestSharedNodeM4RefusedAdoptionsFreeSlotsAttached(t *testing.T) {
+	e := sharedM4Start(t)
+	if got := e.node.config.Profile.Bindings; got != 2 {
+		t.Fatalf("product object has %d bindings, the case needs 2", got)
+	}
+	earlyFork := func(name string) *sharedPipeInit {
+		path := e.cgroup(name)
+		init := startSharedPipeInit(t, path, "ig15-g019-m4-"+name+"-init")
+		// The init's child outlives the line: another tgid in the cgroup
+		// before the binding is live, as a workload that forks at start.
+		if _, code, err := init.run(e.ctx, "sleep 600 >/dev/null 2>&1 &"); err != nil || code != 0 {
+			t.Fatalf("%s: early fork: %d %v", name, code, err)
+		}
+		if procs := sharedM4Procs(t, path); len(procs) < 2 {
+			t.Fatalf("%s: cgroup holds %v, want the init and its child", name, procs)
+		}
+		return init
+	}
+	refuse := func(init *sharedPipeInit, policy SharedBindingPolicy, audit bool) (*BindingSession, uint32) {
+		s := e.bind(init)
+		_, err := s.Publish(e.ctx, policy)
+		var refused *ErrSharedAdoptionRefused
+		if !errors.As(err, &refused) || refused.Reason != AdoptionRefusedIdentity || refused.Audit != audit {
+			t.Fatalf("publish %s: %v, want an AdoptionIdentity refusal (audit %v)", init.path, err, audit)
+		}
+		return s, s.Inspect().RouteSlot
+	}
+	slotFree := func(slot uint32) bool {
+		e.node.mu.Lock()
+		defer e.node.mu.Unlock()
+		return e.node.host.scopeSlots[slot] == nil
+	}
+	strictInit := earlyFork("strict")
+	strict, strictSlot := refuse(strictInit, sharedM4Strict("strict"), false)
+	auditInit := earlyFork("audit")
+	audit, auditSlot := refuse(auditInit, SharedBindingPolicy{Source: sharedM4Policy("audit", "1", fullpolicy.Audit, fullpolicy.Deny), Container: "audit"}, true)
+	t.Logf("refused: Strict slot %d cgroup %d, Audit slot %d cgroup %d, counters %v", strictSlot, strictInit.ino, auditSlot, auditInit.ino, e.counts())
+
+	// The Audit route is released at once; its container keeps running.
+	e.waitReleased(auditSlot, auditInit.ino)
+	// The Strict container exits (a refused fork ends it in production).
+	strictInit.stop()
+	sharedM4KillCgroup(strictInit.path)
+	e.waitEmpty(strictInit.path)
+	e.waitReleased(strictSlot, strictInit.ino)
+	for deadline := time.Now().Add(10 * time.Second); !slotFree(strictSlot) || !slotFree(auditSlot); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			e.node.mu.Lock()
+			scopes := len(e.node.scopes)
+			e.node.mu.Unlock()
+			t.Fatalf("refused routes released (anchors FREE) but slots still held while their sessions are bound: Strict slot %d free %v, Audit slot %d free %v, %d retained scopes",
+				strictSlot, slotFree(strictSlot), auditSlot, slotFree(auditSlot), scopes)
+		}
+	}
+
+	path := e.cgroup("third")
+	init := startSharedPipeInit(t, path, "ig15-g019-m4-third-init")
+	third, err := e.node.Bind(e.ctx, SharedBindingConfig{CgroupID: init.ino, InitHostPID: uint32(init.cmd.Process.Pid), Acquire: init.acquire})
+	if err != nil {
+		t.Fatalf("third container not bound after two refused adoptions: %v", err)
+	}
+	if _, err := third.Publish(e.ctx, sharedM4Strict("third")); err != nil {
+		t.Fatalf("third container publish: %v", err)
+	}
+	slot := third.Inspect().RouteSlot
+	if st, a := e.adoptState(slot), e.anchor(slot); st.Adopted != 1 || a.Adopting != 0 || a.State.Cgroup != init.ino || a.State.Class != 2 || a.State.Phase != 2 {
+		t.Fatalf("third container: adopt state %+v anchor %+v, want adopted under an ACTIVE Strict route", st, a)
+	}
+	// Enforced: a fork of the adopted init is admitted under its route.
+	if out, code, err := init.run(e.ctx, "echo bound"); err != nil || code != 0 || out != "bound" {
+		t.Fatalf("third container exec: %q %d %v", out, code, err)
+	}
+	// The refused sessions' Removes come later and leave the reused slot alone.
+	for _, s := range []*BindingSession{strict, audit} {
+		if err := s.Remove(e.ctx, s.Inspect().Generation); err != nil {
+			t.Fatalf("Remove of refused cgroup %d: %v", s.cgroup, err)
+		}
+	}
+	if a := e.anchor(slot); a.State.Cgroup != init.ino || a.State.Phase != 2 {
+		t.Fatalf("third container's route changed by the refused Removes: %+v", a)
+	}
+	if err := third.Remove(e.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("third container bound on slot %d; counters %v", slot, e.counts())
+}
