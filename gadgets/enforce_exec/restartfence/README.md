@@ -72,8 +72,10 @@ unchanged (armed, unless it was already retired), but once the write is
 issued (the commit point) the graph may already be retired, so an error from
 the readback or from the cleanup that follows (closing the graph, unlocking
 its parent) leaves its state unknown. A caller that gets an error must read
-the state back (`Open`, `Register` and the designated start refuse a retired
-graph with `ErrRetired`) before it reports the node as protected or retries.
+the enrolled graph's state back through the designated start, which refuses
+a retired enrolled graph with `ErrRetired`, before it reports the node as
+protected or retries. `Open` and `Register` use the legacy `fence-v3` graph
+and do not check the enrolled graph.
 
 ## Emergency removal (break-glass)
 
@@ -81,13 +83,17 @@ This is a manual action on one node. It is not an API. Nothing in this
 package, node-agent, the chart or any pod-facing interface performs it. It
 needs **root on the host** with the host bpffs. A privileged pod with host
 mounts, such as `kubectl debug node/...`, is the same host-root capability,
-not a product path. On a node where SELinux (or another LSM) enforces,
-root is not enough by itself: the shell's security context must also be
-allowed to write the fence's BPF maps, which is checked against the context
-of the process that **created** the graph, and to unlink bpffs pins. These
-are separate permissions. A confined administrator context can be allowed
-to remove pins but not to retire the graph. If a step is denied it fails
-with EACCES or EPERM and the fence stays armed (fail closed). The action removes all restart protection on that node.
+not a product path. On a node where SELinux (or another LSM) enforces, root
+is not enough by itself: the shell's security context must also be allowed
+to write the fence's BPF maps, which is checked against the context of the
+process that **created** the graph, and to unlink bpffs pins. These are
+separate permissions. A confined administrator context can be allowed to
+remove pins but not to retire the graph. A denied step fails with EACCES or
+EPERM. A denied retirement write (step 3) leaves the graph as it was: armed,
+unless it was already retired. A denied unlink after a retirement that was
+read back leaves the graph retired: it can stay pinned and attached without
+enforcing. Read `map_fence_state` back rather than infer the state from
+which step failed. The action removes all restart protection on that node.
 Use it only when Strict pods on the node must be allowed to exec again and
 no authorized uninstall hook can run: for example, the agent is gone or
 broken, or there is an incident. The operator procedure, including how to
@@ -115,7 +121,7 @@ detach nor lift the guard.
 | Reboot | bpffs pins do not survive, so the graph is gone. A designated start opens only an existing enrolled graph: it never creates one, and its startup enrollment is bound to the old boot ID. It refuses, and node-agent starts no product exec engine. |
 | Write the retirement value (`2^64-1`) to `map_fence_state` | From the next exec on, `fence_exec` returns the earlier LSM result for every exec, even while other processes hold link descriptors. `Open`, `Register` and the designated start refuse with `ErrRetired`. This is the same kernel state `Lift` writes, but without the hook's authorization. The graph stays attached and pinned as a tombstone. |
 | Remove the whole pin directory once no process holds a fence link descriptor | The last link reference is dropped and the programs detach. This is kernel link semantics, not yet verified on the target kernels. Removing a pin is a file operation on bpffs, and detaching a link needs no BPF-object permission, so an LSM that may block the retirement write can still allow this. |
-| Remove only some pins | Does **not** disable the guard. The programs keep their maps, so removing the map pins alone keeps the LSM denying, and also removes the easy way to retire it. Any link pin left behind keeps its program attached. A leftover directory blocks later opens: an incomplete set is refused as `incomplete/extra fence pins (retained)`, and any other `fence-*` sibling (including `*_tmp`) as `unreconciled fence ABI or pending set`. |
+| Remove only some pins | Depends on which pins. Removing only map pins does not detach anything: the programs keep their maps, so the LSM keeps denying, and the easy way to retire the graph is gone. Removing `link_fence_exec` when no process holds a descriptor of that link drops its last reference: the exec guard detaches although other pins remain. Any link pin left behind keeps its program attached. So an incomplete directory proves nothing about enforcement either way: check the links and `map_fence_state`. A leftover directory blocks later opens: an incomplete set is refused as `incomplete/extra fence pins (retained)`, and any other `fence-*` sibling (including `*_tmp`) as `unreconciled fence ABI or pending set`. |
 | Rename the directory | Links stay attached; enforcement continues (qualification scenario `abi-skew`). |
 
 **Keep node-agent off the node** before removing anything. node-agent's
@@ -224,9 +230,16 @@ legacy `Open` uses `/sys/fs/bpf/kubescape/fence-v3`.
    - **The graph was not retired** (step 3 failed, or its `map_fence_state`
      pin was missing) and a link ID of it still resolves. Its pins are gone,
      so its state map can now be reached only by the `map_fence_state` ID
-     recorded for that directory in step 2. While a link of the same graph
-     still resolves, that ID still names the same map: an ID is reused only
-     after its object is freed. Check it first:
+     recorded for that directory in step 2. If that pin was already missing
+     in step 2, no such ID was recorded: take it from the graph's own
+     program instead. `bpftool -j prog show id <P>`, with the `fence_exec`
+     program ID recorded for that directory, lists the program's `map_ids`;
+     exactly one of them must be named `fence_state`, with the shape checked
+     below. If no program ID was recorded, or not exactly one such map is
+     listed, do not guess an ID (another graph's or an unrelated map can
+     match by name): reboot. While a link of the same graph still resolves,
+     that ID still names the same map: an ID is reused only after its object
+     is freed. Check it first:
      `bpftool -j map show id <M>` must show name `fence_state`, type
      `array`, 4-byte key, 8-byte value, one entry. Then retire it with the
      same bytes `Lift` writes (key `uint32` 0, value `2^64-1`):
