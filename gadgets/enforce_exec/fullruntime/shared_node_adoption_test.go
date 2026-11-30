@@ -510,3 +510,106 @@ func TestSharedGadgetEndsBeforeStopNode(t *testing.T) {
 		t.Fatalf("StopNode: %v", err)
 	}
 }
+
+// TestSharedRefusedAdoptionsFreeSlotsWhileBound (IG #44): the product
+// profile has two route slots. A Strict and an Audit adoption are refused
+// (an early fork: AdoptionIdentity) and both sessions stay bound, as the
+// host keeps a binding while its container lives. Once the poller withdrew
+// and recycled each refused route (Audit at once, Strict when its cgroup is
+// empty) the slot and its retained scope are free: a third container binds
+// and publishes. The refused cgroups stay terminal, and the later Removes of
+// the refused sessions neither fail nor touch the reused slot.
+func TestSharedRefusedAdoptionsFreeSlotsWhileBound(t *testing.T) {
+	cmd := &sharedFakeCommander{verifyCode: sharedProductRefused, routeState: SharedRouteState{Cgroup: 61, Scope: 5, Generation: 1, Serial: 1, Incarnation: 1, Class: 2, Phase: 2}, routeAdopting: true}
+	threads := &sharedFakeThreads{tids: []uint32{1, 9}} // the early child keeps the Strict cgroup busy
+	sharedEnableQualification(t)
+	host := &sharedFakeNativeHost{manifest: sharedProductFakeManifest()}
+	q := host.qualification(nil)
+	var pub *productRoutePublisher
+	q.newProductPublisher = func(operators.GadgetContext, *operators.NativeResources) (SharedRoutePublisher, error) {
+		pub, _ = newTestProductPublisher(cmd, threads)
+		return &sharedLiveProductPublisher{productRoutePublisher: pub, closeControl: func() error { return nil }}, nil
+	}
+	n, err := StartNode(WithSharedNodeQualification(t.Context(), q), sharedQualifiedConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	installSharedPinTest(n)
+	if got := n.config.Profile.Bindings; got != 2 {
+		t.Fatalf("profile has %d bindings, the case needs the product's 2", got)
+	}
+	lease := func(context.Context) (BindingLease, error) { return &sharedTestLease{}, nil }
+	bind := func(cgroup uint64) *BindingSession {
+		t.Helper()
+		s, err := n.Bind(t.Context(), SharedBindingConfig{CgroupID: cgroup, InitHostPID: 1, Acquire: lease})
+		if err != nil {
+			t.Fatalf("bind cgroup %d: %v", cgroup, err)
+		}
+		return s
+	}
+	refuse := func(s *BindingSession, class uint32) uint32 {
+		t.Helper()
+		cmd.mu.Lock()
+		cmd.routeState.Cgroup, cmd.routeState.Class = s.cgroup, class
+		cmd.mu.Unlock()
+		var refused *ErrSharedAdoptionRefused
+		if _, err := s.Publish(t.Context(), SharedBindingPolicy{Class: class, Fallback: 2, Rules: 1}); !errors.As(err, &refused) || refused.Reason != AdoptionRefusedIdentity {
+			t.Fatalf("publish cgroup %d: %v, want an AdoptionIdentity refusal", s.cgroup, err)
+		}
+		return s.Inspect().RouteSlot
+	}
+	slotFree := func(slot uint32) bool {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.host.scopeSlots[slot] == nil
+	}
+	strict := bind(61)
+	strictSlot := refuse(strict, 2)
+	audit := bind(62)
+	auditSlot := refuse(audit, 1)
+	// Audit is withdrawn and recycled at once: its slot is free while the
+	// session is still bound. Strict stays latched while its cgroup has tasks.
+	waitFor(t, "Audit slot free while bound", func() bool { return slotFree(auditSlot) })
+	if slotFree(strictSlot) {
+		t.Fatal("the latched Strict slot was freed while its cgroup had tasks")
+	}
+	threads.set(nil, true) // the Strict container exited
+	waitFor(t, "Strict slot free while bound", func() bool { return slotFree(strictSlot) })
+	for _, refused := range []*BindingSession{strict, audit} {
+		// Its slot is gone, but the session is still terminal.
+		if _, err := refused.Publish(t.Context(), SharedBindingPolicy{Class: 2, Fallback: 2, Rules: 1}); !errors.Is(err, ErrSharedBindingWithdrawn) {
+			t.Fatalf("re-publish of released cgroup %d: %v", refused.cgroup, err)
+		}
+	}
+
+	cmd.mu.Lock()
+	cmd.verifyCode, cmd.routeAdopting = sharedProductOK, false
+	cmd.routeState = SharedRouteState{Cgroup: 63, Scope: 6, Generation: 1, Serial: 1, Incarnation: 2, Class: 2, Phase: 2}
+	cmd.mu.Unlock()
+	threads.set([]uint32{1}, false)
+	third := bind(63)
+	if _, err := third.Publish(t.Context(), SharedBindingPolicy{Class: 2, Fallback: 2, Rules: 1}); err != nil {
+		t.Fatalf("publish of the third container: %v", err)
+	}
+	thirdSlot := third.Inspect().RouteSlot
+	for _, refused := range []*BindingSession{strict, audit} {
+		if err := refused.Remove(t.Context(), 1); err != nil {
+			t.Fatalf("Remove of refused cgroup %d: %v", refused.cgroup, err)
+		}
+		if s, err := n.Bind(t.Context(), SharedBindingConfig{CgroupID: refused.cgroup, InitHostPID: 1, Acquire: lease}); s != nil || !errors.Is(err, ErrSharedBindingWithdrawn) {
+			t.Fatalf("rebind of refused cgroup %d: %v %v", refused.cgroup, s, err)
+		}
+	}
+	n.mu.Lock()
+	owner := n.host.scopeSlots[thirdSlot]
+	n.mu.Unlock()
+	if owner != third.account {
+		t.Fatalf("slot %d no longer owned by the third binding after the refused Removes", thirdSlot)
+	}
+	if err := third.Remove(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.StopNode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
