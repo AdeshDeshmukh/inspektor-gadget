@@ -65,7 +65,7 @@ func TestStartupConfirmationRejectsCancellationAndReadFailure(t *testing.T) {
 			calls := 0
 			got, err := confirmStartupEnrollment(ctx, binding.graph, [32]byte{}, func(context.Context) (startupEnrollment, error) {
 				calls++
-				if test.want == failed {
+				if errors.Is(test.want, failed) {
 					return binding, failed // partial response is not a success
 				}
 				cancel()

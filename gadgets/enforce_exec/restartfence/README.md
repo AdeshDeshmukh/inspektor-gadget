@@ -68,12 +68,12 @@ Retirement is never rolled back. `RetireDesignatedByOwner` returns a receipt
 only when the retirement value was written and read back. An error does not
 prove that the fence is still armed: an error before the write (lock
 contention, a failed confirmation or authority recheck) leaves the graph
-armed, but once the write is issued (the commit point) the graph may already
-be retired, so an error from the readback or from the cleanup that follows
-(closing the graph, unlocking its parent) leaves its state unknown. A caller
-that gets an error must read the state back (`Open`, `Register` and the
-designated start refuse a retired graph with `ErrRetired`) before it reports
-the node as protected or retries.
+unchanged (armed, unless it was already retired), but once the write is
+issued (the commit point) the graph may already be retired, so an error from
+the readback or from the cleanup that follows (closing the graph, unlocking
+its parent) leaves its state unknown. A caller that gets an error must read
+the state back (`Open`, `Register` and the designated start refuse a retired
+graph with `ErrRetired`) before it reports the node as protected or retries.
 
 ## Emergency removal (break-glass)
 

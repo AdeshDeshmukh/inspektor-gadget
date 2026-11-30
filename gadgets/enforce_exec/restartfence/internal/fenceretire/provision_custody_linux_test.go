@@ -56,7 +56,7 @@ func TestProtectedProvisionRefusesInstalledAuthorityOrWritableDirectory(t *testi
 				return tc.statErr
 			}
 			got, err := readProtectedRecordWith(s, protectedProvisionRecord)
-			ok := !tc.parentWritable && tc.statErr == unix.ENOENT
+			ok := !tc.parentWritable && errors.Is(tc.statErr, unix.ENOENT)
 			if ok && (err != nil || !bytes.Equal(got, payload)) ||
 				!ok && (!errors.Is(err, errEnrollment) || got != nil || f.reads != 0) || f.closed != 5 {
 				t.Fatalf("bootstrap protection returned %q, %v after %d reads and %d closes", got, err, f.reads, f.closed)

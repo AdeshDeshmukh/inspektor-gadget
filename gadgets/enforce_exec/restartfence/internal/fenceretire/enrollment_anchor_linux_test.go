@@ -215,7 +215,7 @@ func TestEnrollmentAnchorRefuses(t *testing.T) {
 			f := fakeAnchor{t: t, payload: []byte("authority")}
 			tc.configure(&f)
 			got, err := readEnrollmentAnchorWith(f.syscalls())
-			if got != nil || err != errEnrollment || f.closed != f.opened {
+			if got != nil || err != errEnrollment || f.closed != f.opened { //nolint:errorlint // exactly the sentinel: no wrapped detail may leak
 				t.Fatalf("data=%q err=%v closed=%d opened=%d", got, err, f.closed, f.opened)
 			}
 			if tc.name != "read" && tc.name != "empty" && tc.name != "oversize-read" && f.reads != 0 {

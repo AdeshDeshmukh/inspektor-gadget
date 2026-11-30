@@ -73,7 +73,7 @@ func TestReadWorkloadJSONRefuses(t *testing.T) {
 				return nil, nil
 			})
 			job, pod, err := readWorkloadJSON(t.Context(), client, tc.namespace, tc.job, tc.pod)
-			if job != nil || pod != nil || err != errWorkload {
+			if job != nil || pod != nil || err != errWorkload { //nolint:errorlint // exactly the sentinel: no wrapped detail may leak
 				t.Fatal("invalid names not refused")
 			}
 		})
@@ -107,7 +107,7 @@ func TestReadWorkloadJSONRefuses(t *testing.T) {
 				return workloadResponse(r, body), nil
 			})
 			job, pod, err := readWorkloadJSON(ctx, client, "ns", "job", "pod")
-			if calls != 2 || job != nil || pod != nil || err != errWorkload {
+			if calls != 2 || job != nil || pod != nil || err != errWorkload { //nolint:errorlint // exactly the sentinel: no wrapped detail may leak
 				t.Fatalf("failure leaked partial bytes/error: calls=%d error=%v", calls, err)
 			}
 		})
@@ -136,7 +136,7 @@ func TestReadWorkloadJSONBoundedConsumption(t *testing.T) {
 		return workloadResponse(r, body), nil
 	})
 	job, pod, err := readWorkloadJSON(t.Context(), client, "ns", "job", "pod")
-	if err != errWorkload || job != nil || pod != nil || calls != 1 || body.read != maxWorkloadObjectBytes+1 || !body.closed {
+	if err != errWorkload || job != nil || pod != nil || calls != 1 || body.read != maxWorkloadObjectBytes+1 || !body.closed { //nolint:errorlint // exactly the sentinel: no wrapped detail may leak
 		t.Fatalf("unbounded or unclosed stream: read=%d closed=%v calls=%d err=%v", body.read, body.closed, calls, err)
 	}
 }
@@ -146,7 +146,7 @@ func TestReadWorkloadJSONCanceledBeforeDispatch(t *testing.T) {
 	cancel()
 	client := workloadWireClient(t, func(*http.Request) (*http.Response, error) { t.Fatal("canceled request dispatched"); return nil, nil })
 	job, pod, err := readWorkloadJSON(ctx, client, "ns", "job", "pod")
-	if job != nil || pod != nil || err != errWorkload {
+	if job != nil || pod != nil || err != errWorkload { //nolint:errorlint // exactly the sentinel: no wrapped detail may leak
 		t.Fatal("canceled read not refused")
 	}
 }
@@ -161,7 +161,7 @@ func TestReadWorkloadJSONDoesNotRetry(t *testing.T) {
 		return resp, nil
 	})
 	job, pod, err := readWorkloadJSON(t.Context(), client, "ns", "job", "pod")
-	if err != errWorkload || job != nil || pod != nil || calls != 1 {
+	if err != errWorkload || job != nil || pod != nil || calls != 1 { //nolint:errorlint // exactly the sentinel: no wrapped detail may leak
 		t.Fatalf("unexpected retry: calls=%d err=%v", calls, err)
 	}
 }

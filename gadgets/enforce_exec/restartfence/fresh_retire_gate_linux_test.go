@@ -193,7 +193,8 @@ func TestConfirmedRetirementVerifiesReadbackAfterFreshConfirmation(t *testing.T)
 
 func TestConfirmedRetirementRejectsNilContextWithoutCallbacks(t *testing.T) {
 	calls := 0
-	err := executeConfirmedRetirement(nil, retireTestReceipt(),
+	var nilCtx context.Context // the refusal under test: a nil context
+	err := executeConfirmedRetirement(nilCtx, retireTestReceipt(),
 		func(context.Context) (enrolledGraphReceipt, error) { calls++; return retireTestReceipt(), nil },
 		func() error { calls++; return nil },
 		func() error { calls++; return nil },
