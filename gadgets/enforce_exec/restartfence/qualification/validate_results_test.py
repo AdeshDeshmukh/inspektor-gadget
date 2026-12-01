@@ -5,7 +5,7 @@
 import json
 import unittest
 
-from validate_results import validate_mixed, verify_transition_coverage
+from validate_results import validate, validate_mixed, verify_transition_coverage
 
 
 class InMemoryEvidence:
@@ -384,6 +384,33 @@ class MixedEvidenceTest(unittest.TestCase):
             verify_transition_coverage(events, rows, 1, range(2))
         rows[1][100].update(start_ns=1009, end_ns=1010)
         self.assertEqual(verify_transition_coverage(events, rows, 1, range(2)), 2)
+
+
+class KernelManifestTest(unittest.TestCase):
+    @staticmethod
+    def manifest(distro, uname):
+        # accel is wrong on purpose: reaching that check proves the kernel passed.
+        return InMemoryEvidence({"run-manifest.json": Stream([dict(distro=distro, guest_uname_r=uname, accel="tcg")])})
+
+    def test_exact_supported_kernels_pass_the_kernel_check(self):
+        for distro, uname in (("debian12", "6.1.0-54-amd64"),
+                              ("al2023-k612", "6.12.113-138.209.amzn2023.x86_64"),
+                              ("al2023-k618", "6.18.56-125.164.amzn2023.x86_64")):
+            with self.subTest(distro=distro):
+                with self.assertRaisesRegex(AssertionError, "not KVM"):
+                    validate(self.manifest(distro, uname), "baseline")
+
+    def test_other_or_mismatched_kernels_are_rejected(self):
+        for distro, uname, message in (
+                ("al2023", "6.1.159-182.297.amzn2023.x86_64", "unexpected distro"),
+                ("ubuntu2604", "7.0.0-43-generic", "unexpected distro"),
+                ("al2023-k612", "6.18.56-125.164.amzn2023.x86_64", "wrong kernel"),
+                ("al2023-k618", "6.18.57-126.165.amzn2023.x86_64", "wrong kernel"),
+                ("al2023-k612", "6.12.113-138.209.amzn2023.aarch64", "wrong kernel"),
+                ("debian12", "6.12.113-138.209.amzn2023.x86_64", "wrong kernel")):
+            with self.subTest(distro=distro, uname=uname):
+                with self.assertRaisesRegex(AssertionError, message):
+                    validate(self.manifest(distro, uname), "baseline")
 
 
 if __name__ == "__main__":
