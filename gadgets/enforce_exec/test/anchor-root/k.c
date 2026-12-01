@@ -48,10 +48,17 @@ int main(int argc, char **argv)
 	if (!strcmp(op, "chroot32_exec") && argc >= 4) {
 		long rc = syscall(SYS_chroot, argv[2]);
 		res("chroot32", rc);
-		if (rc == 0 && chdir("/") == 0) {
+		if (rc == 0) {
+			// After the chroot, a failed chdir or exec is a probe
+			// failure (a denied chroot is reported by RES chroot32).
+			if (chdir("/") != 0) {
+				res("chdir32", -1);
+				return 1;
+			}
 			char *a[] = { "true", NULL };
 			execv(argv[3], a);
 			res("exec32", -1);
+			return 1;
 		}
 		return 0;
 	}
@@ -173,10 +180,17 @@ int main(int argc, char **argv)
 	if (!strcmp(op, "chroot_exec") && argc >= 4) {
 		long rc = chroot(argv[2]);
 		res("chroot", rc);
-		if (rc == 0 && chdir("/") == 0) {
+		if (rc == 0) {
+			// After the chroot, a failed chdir or exec is a probe
+			// failure (a denied chroot is reported by RES chroot).
+			if (chdir("/") != 0) {
+				res("chdir", -1);
+				return 1;
+			}
 			char *a[] = { "true", NULL };
 			execv(argv[3], a);
 			res("exec", -1);
+			return 1;
 		}
 		return 0;
 	}

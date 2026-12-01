@@ -96,8 +96,10 @@ func TestCEvaluatorUncertainDenyParity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			uid := uint32(0)
-			policies := []Policy{{ID: "p", Revision: "1", Mode: Audit, RootRole: "root", Default: tc.fallback,
-				Rules: []Rule{{Name: "r", Action: tc.action, Target: Target{Path: []string{"/w/fake/bin/allowed"}}}}}}
+			policies := []Policy{{
+				ID: "p", Revision: "1", Mode: Audit, RootRole: "root", Default: tc.fallback,
+				Rules: []Rule{{Name: "r", Action: tc.action, Target: Target{Path: []string{"/w/fake/bin/allowed"}}}},
+			}}
 			facts := Facts{ActorPath: "/bin/sh", TargetPath: "", EffectiveUID: &uid, Roles: map[string]string{"p": "root"}}
 			oracle, err := Compile(policies)
 			if err != nil {

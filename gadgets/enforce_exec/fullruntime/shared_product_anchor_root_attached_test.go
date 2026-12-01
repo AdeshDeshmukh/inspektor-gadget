@@ -1,7 +1,7 @@
 // Copyright 2026 The Inspektor Gadget authors
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build !enforce_exec_shared_qualification
+//go:build linux && !withoutebpf && !enforce_exec_shared_qualification
 
 package fullruntime
 
@@ -310,8 +310,12 @@ func anchorRootKernelDev(dev uint64) uint64 {
 	return uint64(unix.Major(dev))<<20 | uint64(unix.Minor(dev))
 }
 
+// anchorRootDocker runs one docker command with its own deadline (not the
+// test's context, so cleanup still runs after cancellation).
 func anchorRootDocker(args ...string) (string, error) {
-	out, err := exec.Command("docker", args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -325,7 +329,10 @@ func (c *anchorRootContainer) locate() error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("container %s pid: %q %v", c.id, pid, err)
+			if err == nil {
+				err = errors.New("not running")
+			}
+			return fmt.Errorf("container %s pid %q: %w", c.id, pid, err)
 		}
 	}
 	if c.pid, err = strconv.Atoi(pid); err != nil {
@@ -571,6 +578,23 @@ func TestAnchorRootRaceAttached(t *testing.T) {
 		}
 		ready := make(chan started, 3)
 		stop := make(chan struct{})
+		// The current container and the producer's prefetched ones are
+		// reclaimed on a Fatal path too (e.anchor, e.release).
+		var cur *anchorRootContainer
+		stopProducer := sync.OnceFunc(func() {
+			close(stop)
+			for st := range ready {
+				if st.c != nil {
+					st.c.kill()
+				}
+			}
+		})
+		t.Cleanup(func() {
+			if cur != nil {
+				cur.kill()
+			}
+			stopProducer()
+		})
 		go func() {
 			defer close(ready)
 			for i := 0; i < binds; i++ {
@@ -600,6 +624,7 @@ func TestAnchorRootRaceAttached(t *testing.T) {
 				continue
 			}
 			c := st.c
+			cur = c
 			s, err := e.bind(c)
 			if err != nil {
 				tl.errors++
@@ -650,12 +675,7 @@ func TestAnchorRootRaceAttached(t *testing.T) {
 				t.Logf("K2 %s progress %d/%d: real %d fake %d other %d refused %v errors %d", class.name, i+1, binds, tl.real, tl.fake, tl.other, tl.refused, tl.errors)
 			}
 		}
-		close(stop)
-		for st := range ready {
-			if st.c != nil {
-				st.c.kill()
-			}
-		}
+		stopProducer()
 		t.Logf("K2 RESULT %s (root rule %v): binds %d adopted-real %d adopted-FAKE %d adopted-other %d refused %v errors %d",
 			class.name, fixed, binds, tl.real, tl.fake, tl.other, tl.refused, tl.errors)
 		t.Logf("K2 DETAIL %s: %v; adopted root mount stack hops %v", class.name, tl.detail, tl.hops)
@@ -711,8 +731,10 @@ func TestAnchorRootPostAttached(t *testing.T) {
 		if name == "audit" {
 			mode = fullpolicy.Audit
 		}
-		policy := &fullpolicy.Policy{ID: "anchor-root-post-" + name, Revision: "1", Mode: mode, RootRole: "app", Default: fullpolicy.Allow,
-			Rules: []fullpolicy.Rule{{Name: "never", Action: fullpolicy.Deny, Target: fullpolicy.Target{Path: []string{"/never/x"}}}}}
+		policy := &fullpolicy.Policy{
+			ID: "anchor-root-post-" + name, Revision: "1", Mode: mode, RootRole: "app", Default: fullpolicy.Allow,
+			Rules: []fullpolicy.Rule{{Name: "never", Action: fullpolicy.Deny, Target: fullpolicy.Target{Path: []string{"/never/x"}}}},
+		}
 		if _, err := s.Publish(e.ctx, SharedBindingPolicy{Source: policy, Container: name}); err != nil {
 			t.Fatalf("publish %s: %v", name, err)
 		}
@@ -774,7 +796,7 @@ func TestAnchorRootPostAttached(t *testing.T) {
 	}
 	if has32 == 0 {
 		probes = append(probes,
-			probe{"K9", "/h/k32 chroot32_exec /w/fake /bin/allowed; /h/k32 unshare32", map[string][2]int{"chroot32": {eperm, 0}, "unshare32_newns": {eperm, eperm}, "unshare32_newuser": {eperm, eperm}}, chrootAfter})
+			probe{"K9", "/h/k32 chroot32_exec /w/fake /bin/allowed && /h/k32 unshare32", map[string][2]int{"chroot32": {eperm, 0}, "unshare32_newns": {eperm, eperm}, "unshare32_newuser": {eperm, eperm}}, chrootAfter})
 	} else {
 		t.Log("K9 NOT-RUN: no /h/k32 in the image (no 32-bit toolchain)")
 	}
@@ -1002,10 +1024,14 @@ func TestAnchorRootUserNSAttached(t *testing.T) {
 				got := bindOne(cl.name, cl.mode, fmt.Sprintf("%s-%s-%d", race.id, cl.name, i), c, func() {
 					_ = unix.Kill(c.pid, unix.SIGUSR1)
 				}, func() {
-					// Past the longest delay, still bound: a Strict
-					// unshare after publication meets the barrier.
-					time.Sleep(30 * time.Millisecond)
-					logs, _ = anchorRootDocker("logs", c.id)
+					// Still bound: wait for the unshare's outcome (a
+					// Strict unshare after publication meets the barrier).
+					for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+						logs, _ = anchorRootDocker("logs", c.id)
+						if strings.Contains(logs, "RES unshare ") || time.Now().After(deadline) {
+							break
+						}
+					}
 				})
 				unshared := "unshare ?"
 				if strings.Contains(logs, "RES unshare 0") {
@@ -1027,12 +1053,12 @@ func TestAnchorRootUserNSAttached(t *testing.T) {
 				// Strict: an unshare before the finish is refused there
 				// (userns or mount namespace), one after publication is
 				// denied by the barrier, so an adopted Strict binding
-				// whose init's unshare succeeded is a FAIL. Audit is not
-				// covered after the finish: an adoption with a later
-				// unshare is expected there.
-				if cl.name == "strict" && strings.HasPrefix(k, "adopted (unshare ok") {
+				// whose init's unshare succeeded, or whose outcome was
+				// never logged, is a FAIL. Audit is not covered after the
+				// finish: an adoption with a later unshare is expected there.
+				if cl.name == "strict" && (strings.HasPrefix(k, "adopted (unshare ok") || strings.HasPrefix(k, "adopted (unshare ?")) {
 					failed++
-					t.Errorf("%s strict: adopted while the init's unshare succeeded", race.id)
+					t.Errorf("%s strict: %d adoption(s) %s", race.id, tally[k], k)
 				}
 			}
 		}

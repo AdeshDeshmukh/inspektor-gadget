@@ -213,7 +213,7 @@ func TestSharedProductUnpublishedSlotReuseAttached(t *testing.T) {
 			empty(init.path)
 			removed[init.ino] = fmt.Sprintf("ok-pair%d", pair)
 		}
-		for deadline := time.Now().Add(30 * time.Second); !(slotFree(0) && slotFree(1)); time.Sleep(50 * time.Millisecond) {
+		for deadline := time.Now().Add(30 * time.Second); !slotFree(0) || !slotFree(1); time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatalf("pair %d: slots not recycled: slot0Free=%v slot1Free=%v", pair, slotFree(0), slotFree(1))
 			}

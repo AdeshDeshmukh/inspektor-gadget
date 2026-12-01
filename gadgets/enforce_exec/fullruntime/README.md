@@ -1680,7 +1680,9 @@ already the attested one (`init_mntns`), and its root is fixed without
 **Audit: a chroot after adoption blinds path facts (reported).** The root
 barrier covers Strict bindings only. An Audit workload holding
 `CAP_SYS_CHROOT` can chroot after adoption: its execs then have every path
-fact UNKNOWN and are reported uncertain, never blocked. Each such pass is
+fact UNKNOWN (in `facts_unknown`), never blocked. Such an exec is reported
+`uncertain` only when a rule evaluates one of those facts; a rule that
+reads no path fact (a UID-only rule) leaves `uncertain` unset. Each such pass is
 counted node-wide (`SE_PF_ROOT_MISMATCH`, `FactHealth().RootMismatch`) and
 per binding (`root_mismatches` in `se_binding_roots`, reported as
 `SharedBindingStatus.RootMismatches` once `RootAnchored`; zeroed when the
