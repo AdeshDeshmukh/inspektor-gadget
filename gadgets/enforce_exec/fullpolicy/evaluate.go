@@ -201,8 +201,8 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 		}
 	}
 	// When the merged rule union has no match, all defaults merge strictly. A
-	// default deny in one policy cannot shadow another's allow. Rule 5 below
-	// covers the case where the only matching rules are audit denies.
+	// default deny in one policy cannot shadow another's allow. Rules 4 and 5 below
+	// cover the case where no enforced rule matched.
 	if !matched {
 		winner := Allow
 		for _, policy := range p.policies {
@@ -242,24 +242,31 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 			slices.Sort(metadata.DefaultOrigins)
 		}
 	}
-	// Merge contract rule 5: when the only matching rules are audit denies, they
-	// do not lift another policy's default deny. Each policy without a matching
-	// rule applies its default deny; a policy's own matching rule still replaces
-	// its own default, and any matching allow still beats a foreign default.
-	if matched && !allowMatched && denyMode == Audit {
+	// Merge contract rules 4 and 5. Each policy without a matching rule still
+	// applies its default deny when no enforced rule decided the exec:
+	//   - rule 5: audit denies lift no default deny;
+	//   - rule 4: only an enforced allow lifts another policy's enforced
+	//     default deny. An audit allow only reports; it still lifts an audit
+	//     default deny, because neither changes enforcement.
+	// A policy's own matching rule still replaces its own default.
+	if matched && allowMode != Enforce && denyMode == Audit {
 		origins := map[string]bool{}
 		for pi, policy := range p.policies {
 			ps := policy.source
 			if policyMatched[pi] || ps.Default != Deny {
 				continue
 			}
-			if ps.DefaultOriginPresent || ps.DefaultOrigin != "" {
-				origins[ps.DefaultOrigin] = true
-			}
 			mode := ps.DefaultMode
 			if mode == "" {
 				mode = ps.Mode
 			}
+			if allowMatched && mode != Enforce {
+				continue
+			}
+			if ps.DefaultOriginPresent || ps.DefaultOrigin != "" {
+				origins[ps.DefaultOrigin] = true
+			}
+			d.Action = Deny
 			if mode == Enforce {
 				denyMode = Enforce
 				d.Block = true

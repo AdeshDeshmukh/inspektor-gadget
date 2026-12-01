@@ -1541,15 +1541,19 @@ FE_INLINE int fe_rule_match(struct fe_eval_context *e, const struct fe_rule *r,
 #endif
 }
 #define FE_MATCHED_ALLOW (1U << 8)
-/* Merge contract rule 5: when the only matching rules are audit denies, they
- * do not lift another policy's default deny. Each policy without a matching
- * rule applies its default deny; a policy's own matching rule still replaces
- * its own default, and any matching allow beats a foreign default (rule 4).
- * Only the mode can change: the decision is already a deny. */
+/* Merge contract rules 4 and 5. Each policy without a matching rule still
+ * applies its default deny when no enforced rule decided the exec:
+ * - rule 5: audit denies lift no default deny;
+ * - rule 4: only an enforced allow lifts another policy's enforced default
+ *   deny. An audit allow only reports; it still lifts an audit default deny,
+ *   because neither changes enforcement.
+ * A policy's own matching rule still replaces its own default. */
 FE_INLINE int fe_foreign_default_deny(void *blob_context, fm_u32 policies,
-				      fm_u32 matched, fm_u32 *deny_mode)
+				      fm_u32 matched, fm_u32 allow_mode,
+				      fm_u32 *deny, fm_u32 *deny_mode)
 {
-	if (!matched || (matched & FE_MATCHED_ALLOW) || *deny_mode != 1)
+	fm_u32 allow = matched & FE_MATCHED_ALLOW;
+	if (!matched || (allow && allow_mode != 1) || *deny_mode != 1)
 		return 0;
 	for (fm_u32 i = 0; i < 8; i++) {
 		if (i >= policies)
@@ -1559,7 +1563,10 @@ FE_INLINE int fe_foreign_default_deny(void *blob_context, fm_u32 policies,
 		const struct fe_policy *p = FE_POLICY_LOOKUP(blob_context, i);
 		if (!p || p->fallback > 2 || p->mode < 1 || p->mode > 2)
 			return -1;
-		if (p->fallback == 2 && p->mode > *deny_mode)
+		if (p->fallback != 2 || (allow && p->mode != 2))
+			continue;
+		*deny = 1;
+		if (p->mode > *deny_mode)
 			*deny_mode = p->mode;
 	}
 	return 0;
@@ -1764,6 +1771,7 @@ FE_INLINE int fe_evaluate(void *blob_context, const struct fe_facts *f,
 		}
 	}
 	if (fe_foreign_default_deny(blob_context, h->policies, e.matched,
+				    e.allow_mode, &s->decision.deny,
 				    &e.deny_mode) < 0) {
 		s->decision.error = FE_INVALID;
 		return -1;

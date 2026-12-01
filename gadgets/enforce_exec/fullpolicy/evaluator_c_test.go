@@ -329,7 +329,13 @@ func runEvaluatorParity(t *testing.T, run func(*testing.T, *KernelProgram, evalu
 	multi("mixed-deny-mode", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Rules: []Rule{rule}}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "deny", Action: Deny}}}})
 	multi("merged-default", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Enforce, Default: Allow}})
 	multi("audit-deny-keeps-foreign-enforced-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny, Rules: []Rule{{Name: "app", Action: Allow, Target: Target{Path: []string{"/app/**"}}}}}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "flag", Action: Deny, Target: Target{Path: []string{"/bin/tool"}}}}}})
-	multi("audit-deny-foreign-allow-beats-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "flag", Action: Deny}}}, {ID: "s", Revision: "r", Mode: Audit, Rules: []Rule{rule}}})
+	multi("audit-deny-and-audit-allow-keep-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "flag", Action: Deny}}}, {ID: "s", Revision: "r", Mode: Audit, Rules: []Rule{rule}}})
+	// Merge contract rule 4: only an enforced allow lifts another policy's
+	// enforced default deny. An audit allow still lifts an audit default deny.
+	multi("enforced-allow-lifts-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Enforce, Rules: []Rule{rule}}})
+	multi("enforced-rule-in-audit-policy-lifts-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "grant", Action: Allow, Mode: Enforce}}}})
+	multi("audit-allow-lifts-foreign-audit-default", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{rule}}})
+	multi("audit-allow-keeps-only-enforced-defaults", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{rule}}, {ID: "s", Revision: "r", Mode: Enforce, Default: Deny}})
 	multi("audit-deny-own-default-replaced", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny, Rules: []Rule{{Name: "flag", Action: Deny, Mode: Audit}}}, {ID: "q", Revision: "r", Mode: Audit, Default: Deny}})
 	eight := make([]Policy, 8)
 	for i := range eight {
@@ -337,6 +343,12 @@ func runEvaluatorParity(t *testing.T, run func(*testing.T, *KernelProgram, evalu
 	}
 	eight[7] = Policy{ID: "p7", Revision: "r", Mode: Enforce, Default: Deny}
 	multi("audit-deny-keeps-highest-policy-default", eight)
+	eightAllow := make([]Policy, 8)
+	for i := range eightAllow {
+		eightAllow[i] = Policy{ID: fmt.Sprintf("p%d", i), Revision: "r", Mode: Audit, Rules: []Rule{{Name: "grant", Action: Allow}}}
+	}
+	eightAllow[7] = Policy{ID: "p7", Revision: "r", Mode: Enforce, Default: Deny}
+	multi("audit-allow-keeps-highest-policy-default", eightAllow)
 	multi("enforced-deny-with-foreign-audit-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Rules: []Rule{{Name: "block", Action: Deny}}}, {ID: "q", Revision: "r", Mode: Audit, Default: Deny}})
 	window := make([]Rule, 17)
 	window[0] = Rule{Name: "flag", Action: Deny}
@@ -347,10 +359,11 @@ func runEvaluatorParity(t *testing.T, run func(*testing.T, *KernelProgram, evalu
 	// collapses to a boolean (bit 0) at a window boundary would wrongly mark it
 	// as matched and lift its default.
 	multi("audit-deny-bits-survive-stage-window", []Policy{{ID: "a", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "b", Revision: "r", Mode: Audit, Rules: window}})
-	// The allow bit is set in the first window and must survive to the last
-	// window, where the audit deny matches. A lost mask would apply a's default.
+	// The enforced allow bit is set in the first window and must survive to
+	// the last window, where the audit deny matches. A lost mask would apply
+	// a's default.
 	allowWindow := append([]Rule(nil), window...)
-	allowWindow[0] = Rule{Name: "grant", Action: Allow}
+	allowWindow[0] = Rule{Name: "grant", Action: Allow, Mode: Enforce}
 	allowWindow[16] = Rule{Name: "flag", Action: Deny}
 	multi("allow-bit-survives-stage-window", []Policy{{ID: "a", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "b", Revision: "r", Mode: Audit, Rules: allowWindow}})
 	// Only a default deny is kept: an enforce policy with an allow default or no
@@ -547,18 +560,24 @@ func runEvaluatorParity(t *testing.T, run func(*testing.T, *KernelProgram, evalu
 			facts    Facts
 		}{"role-entry-" + tc.name, tc.policies, tc.facts})
 	}
-	// Expected {deny, mode} for the merge contract rule 5 cases (1 = audit,
-	// 2 = enforce). Parity alone passes a bug that Go and C share.
+	// Expected {deny, mode} for the merge contract rule 4 and 5 cases
+	// (1 = audit, 2 = enforce). Parity alone passes a bug that Go and C share.
 	expected := map[string][2]uint64{
-		"audit-deny-keeps-foreign-enforced-default": {1, 2},
-		"audit-deny-foreign-allow-beats-default":    {1, 1},
-		"audit-deny-own-default-replaced":           {1, 1},
-		"audit-deny-keeps-highest-policy-default":   {1, 2},
-		"enforced-deny-with-foreign-audit-default":  {1, 2},
-		"audit-deny-bits-survive-stage-window":      {1, 2},
-		"allow-bit-survives-stage-window":           {1, 1},
-		"audit-deny-foreign-allow-default":          {1, 1},
-		"audit-deny-foreign-no-default":             {1, 1},
+		"default-not-per-policy":                              {1, 2},
+		"audit-deny-keeps-foreign-enforced-default":           {1, 2},
+		"audit-deny-and-audit-allow-keep-foreign-default":     {1, 2},
+		"enforced-allow-lifts-foreign-default":                {0, 2},
+		"enforced-rule-in-audit-policy-lifts-foreign-default": {0, 2},
+		"audit-allow-lifts-foreign-audit-default":             {0, 1},
+		"audit-allow-keeps-only-enforced-defaults":            {1, 2},
+		"audit-allow-keeps-highest-policy-default":            {1, 2},
+		"audit-deny-own-default-replaced":                     {1, 1},
+		"audit-deny-keeps-highest-policy-default":             {1, 2},
+		"enforced-deny-with-foreign-audit-default":            {1, 2},
+		"audit-deny-bits-survive-stage-window":                {1, 2},
+		"allow-bit-survives-stage-window":                     {1, 1},
+		"audit-deny-foreign-allow-default":                    {1, 1},
+		"audit-deny-foreign-no-default":                       {1, 1},
 	}
 	names := map[string]bool{}
 	for _, tc := range tests {

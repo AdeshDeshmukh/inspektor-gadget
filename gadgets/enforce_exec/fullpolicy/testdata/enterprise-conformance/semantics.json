@@ -61,16 +61,47 @@
       ]
     },
     {
-      "name": "foreign-allow-beats-default-under-audit-deny",
+      "name": "audit-allow-keeps-foreign-enforced-default-under-audit-deny",
       "policies": [
         {"ID": "a", "Revision": "r1", "Mode": "enforce", "RootRole": "agent", "Default": "deny", "Rules": []},
         {"ID": "b", "Revision": "r1", "Mode": "audit", "RootRole": "agent", "Default": "allow", "Rules": [{"Name": "flag-shell", "Origin": "authored", "Action": "deny", "Target": {"Path": ["/bin/sh"]}}]},
         {"ID": "c", "Revision": "r1", "Mode": "audit", "RootRole": "agent", "Default": "allow", "Rules": [{"Name": "allow-shell", "Origin": "authored", "Action": "allow", "Target": {"Path": ["/bin/sh"]}}]}
       ],
       "cases": [
-        {"name": "audit-allow-suppresses-foreign-default",
+        {"name": "audit-allow-and-audit-deny-keep-foreign-default",
          "facts": {"TargetPath": "/bin/sh"},
-         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "b", "Revision": "r1", "Rule": "flag-shell", "Origin": "authored", "Action": "deny", "Mode": "audit"}, {"PolicyID": "c", "Revision": "r1", "Rule": "allow-shell", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "flag-shell", "Origin": "authored", "Action": "deny", "Mode": "audit"}, {"PolicyID": "c", "Revision": "r1", "Rule": "allow-shell", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+      ]
+    },
+    {
+      "name": "audit-allow-keeps-foreign-enforced-default",
+      "policies": [
+        {"ID": "a", "Revision": "r1", "Mode": "enforce", "RootRole": "agent", "Default": "deny", "Rules": [{"Name": "allow-app", "Origin": "authored", "Action": "allow", "Target": {"Path": ["/app/**"]}}]},
+        {"ID": "b", "Revision": "r1", "Mode": "audit", "RootRole": "agent", "Default": "allow", "Rules": [{"Name": "allow-tool", "Origin": "authored", "Action": "allow", "Target": {"Path": ["/bin/tool"]}}]},
+        {"ID": "c", "Revision": "r1", "Mode": "enforce", "RootRole": "agent", "Default": "allow", "Rules": [{"Name": "allow-curl", "Origin": "authored", "Action": "allow", "Target": {"Path": ["/usr/bin/curl"]}}]}
+      ],
+      "cases": [
+        {"name": "audit-allow-does-not-lift-foreign-default",
+         "facts": {"TargetPath": "/bin/tool"},
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "allow-tool", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}},
+        {"name": "enforced-allow-lifts-foreign-default",
+         "facts": {"TargetPath": "/usr/bin/curl"},
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "c", "Revision": "r1", "Rule": "allow-curl", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}},
+        {"name": "own-allow-unchanged",
+         "facts": {"TargetPath": "/app/run"},
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "allow-app", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}}
+      ]
+    },
+    {
+      "name": "audit-allow-lifts-foreign-audit-default",
+      "policies": [
+        {"ID": "a", "Revision": "r1", "Mode": "audit", "RootRole": "agent", "Default": "deny", "Rules": []},
+        {"ID": "b", "Revision": "r1", "Mode": "audit", "RootRole": "agent", "Default": "allow", "Rules": [{"Name": "allow-tool", "Origin": "authored", "Action": "allow", "Target": {"Path": ["/bin/tool"]}}]}
+      ],
+      "cases": [
+        {"name": "audit-allow-lifts-audit-default",
+         "facts": {"TargetPath": "/bin/tool"},
+         "want": {"decision": {"Action": "allow", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "b", "Revision": "r1", "Rule": "allow-tool", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}}
       ]
     },
     {
