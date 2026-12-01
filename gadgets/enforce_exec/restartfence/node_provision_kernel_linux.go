@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
 	"golang.org/x/sys/unix"
 )
 
@@ -122,10 +124,17 @@ func (g *kernelNodeGraph) inspectGraph() (nodeGraphView, error) {
 // nodeProofMaps are the maps the reclaim proof reads.
 var nodeProofMaps = []string{"fence_state", "fence_owner", "fence_cgroups"}
 
+// errPendingLinks: a pending set's link pins are not provably its own.
+var errPendingLinks = errors.New("pending fence links are not bound to the set's own maps (retained; reboot required)")
+
 // inspectPending reads a pending set without a manifest. Only pins named for
 // this object's maps and programs are accepted, and each proof map must have
 // the object's shape. A link pin is pinned only after every map pin, so a
-// set with a link but a missing proof map is not provable.
+// set with a link but a missing proof map is not provable. A link pin's name
+// proves nothing: each must be a link of this object's program whose kernel
+// map IDs are exactly the set's own pinned maps that the ELF program
+// references, so a set holding another graph's link pins next to zeroed
+// proof maps is refused, never unlinked.
 func (g *kernelNodeGraph) inspectPending() (view nodeGraphView, err error) {
 	name := enrolledFenceDirectory + "_tmp"
 	fd, err := unix.Openat(int(g.parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
@@ -158,12 +167,19 @@ func (g *kernelNodeGraph) inspectPending() (view nodeGraphView, err error) {
 			view.links = true
 		}
 	}
-	p := &pinnedFence{maps: map[string]*ebpf.Map{}}
+	p := &pinnedFence{maps: map[string]*ebpf.Map{}, programs: map[string]*ebpf.Program{}, links: map[string]link.Link{}}
 	defer p.Close()
 	view.complete = true
 	for _, m := range nodeProofMaps {
 		if !present[fenceMapPin(m)] {
 			view.complete = false
+		}
+	}
+	// Every pinned map is opened once: the proof reads, and the link check
+	// compares, the same kernel objects.
+	mapIDs, seen := map[string]ebpf.MapID{}, map[ebpf.MapID]bool{}
+	for _, m := range sortedKeys(g.input.spec.Maps) {
+		if !present[fenceMapPin(m)] {
 			continue
 		}
 		loaded, err := ebpf.LoadPinnedMap(fencePinPath(dir, fenceMapPin(m)), nil)
@@ -175,11 +191,33 @@ func (g *kernelNodeGraph) inspectPending() (view nodeGraphView, err error) {
 		if err != nil {
 			return nodeGraphView{}, err
 		}
+		id, ok := info.ID()
+		if !ok || id == 0 || seen[id] {
+			return nodeGraphView{}, fmt.Errorf("pending fence map %q has no distinct ID", m)
+		}
+		mapIDs[m], seen[id] = id, true
+		if !slices.Contains(nodeProofMaps, m) {
+			continue
+		}
 		spec := g.input.spec.Maps[m]
 		if info.Type != spec.Type || info.KeySize != spec.KeySize || info.ValueSize != spec.ValueSize ||
 			info.MaxEntries != spec.MaxEntries || info.Flags != spec.Flags {
 			return nodeGraphView{}, fmt.Errorf("pending fence map %q has a foreign shape", m)
 		}
+	}
+	var rows []fencePinnedLink
+	for _, prog := range sortedKeys(g.input.spec.Programs) {
+		if !present[fenceLinkPin(prog)] {
+			continue
+		}
+		row, err := inspectPendingLink(dir, p, prog, g.input.spec.Programs[prog])
+		if err != nil {
+			return nodeGraphView{}, fmt.Errorf("%w: link %q: %w", errPendingLinks, prog, err)
+		}
+		rows = append(rows, row)
+	}
+	if err := checkPendingLinks(g.input.spec, mapIDs, rows); err != nil {
+		return nodeGraphView{}, fmt.Errorf("%w: %w", errPendingLinks, err)
 	}
 	got, err := readNodeGraphView(p, false)
 	if err != nil {
@@ -187,6 +225,70 @@ func (g *kernelNodeGraph) inspectPending() (view nodeGraphView, err error) {
 	}
 	got.links, got.complete = view.links, view.complete
 	return got, g.remember(name, dir)
+}
+
+// inspectPendingLink reads a pending link pin's kernel identity: its link,
+// the program the link holds, and that program's map IDs. A pin that is not
+// a link, or a link of an unexpected type or target, is an error.
+func inspectPendingLink(dir *os.File, p *pinnedFence, name string, ps *ebpf.ProgramSpec) (fencePinnedLink, error) {
+	l, err := link.LoadPinnedLink(fencePinPath(dir, fenceLinkPin(name)), nil)
+	if err != nil {
+		return fencePinnedLink{}, err
+	}
+	p.links[name] = l
+	li, err := l.Info()
+	if err != nil {
+		return fencePinnedLink{}, err
+	}
+	// The link holds its program, so the ID cannot be reused while l is open.
+	prog, err := ebpf.NewProgramFromID(li.Program)
+	if err != nil {
+		return fencePinnedLink{}, err
+	}
+	p.programs[name] = prog
+	return inspectFenceLink(name, l, prog, ps)
+}
+
+// checkPendingLinks proves each pending link is this set's own: a link of
+// this object's program whose kernel map IDs are exactly the IDs of the maps
+// pinned in the set that the ELF program references, including at least one
+// proof map. Kernel programs are bound to their maps at load, so another
+// graph's link cannot pass next to this set's (zeroed) maps.
+func checkPendingLinks(spec *ebpf.CollectionSpec, mapIDs map[string]ebpf.MapID, rows []fencePinnedLink) error {
+	names, linkIDs, progIDs := map[string]bool{}, map[link.ID]bool{}, map[ebpf.ProgramID]bool{}
+	for _, row := range rows {
+		ps := spec.Programs[row.Name]
+		if ps == nil || names[row.Name] || row.ID == 0 || linkIDs[row.ID] || row.ProgramID == 0 || progIDs[row.ProgramID] || row.ProgramType != ps.Type {
+			return fmt.Errorf("link %q is not a distinct link of this object's program", row.Name)
+		}
+		var want []ebpf.MapID
+		referenced, proof := map[string]bool{}, false
+		for _, ins := range ps.Instructions {
+			if !ins.IsLoadFromMap() || referenced[ins.Reference()] {
+				continue
+			}
+			ref := ins.Reference()
+			if spec.Maps[ref] == nil {
+				return fmt.Errorf("program %q has unresolved map reference %q", row.Name, ref)
+			}
+			id, ok := mapIDs[ref]
+			if !ok || id == 0 {
+				return fmt.Errorf("program %q references map %q, which the set does not pin", row.Name, ref)
+			}
+			referenced[ref] = true
+			want = append(want, id)
+			proof = proof || slices.Contains(nodeProofMaps, ref)
+		}
+		if !proof {
+			return fmt.Errorf("program %q references no proof map", row.Name)
+		}
+		slices.Sort(want)
+		if !slices.Equal(want, row.MapIDs) {
+			return fmt.Errorf("link %q runs program %d bound to maps %v, not the set's %v", row.Name, row.ProgramID, row.MapIDs, want)
+		}
+		names[row.Name], linkIDs[row.ID], progIDs[row.ProgramID] = true, true, true
+	}
+	return nil
 }
 
 // readNodeGraphView reads state, last issued incarnation, census rows and

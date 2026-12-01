@@ -133,7 +133,7 @@ Each run, in this order:
 | A retired graph (state read back as retired) | Refused `retired`, unless the caller passes `ReclaimRetired`: then the counters and graph identity are written to `reclaimed-<boot>-<birth>.json` first (existing evidence with identical bytes is accepted, so an interrupted reclaim resumes; different bytes are refused), the record is removed, then the graph, and a fresh graph is created and recorded. |
 | A graph without a record that never registered (last issued incarnation 0, no live owner, empty census) | Reclaimed the same way (no record to remove), then created. |
 | A graph without a record that has registered | Refused `graph-without-record`; reboot required. |
-| `fence-v3-enrolled-v1_tmp` (pending set) | Reclaimed only if it holds nothing but this object's pins and its state, owner and census maps prove it never registered (or it is retired and the caller passes `ReclaimRetired`); a link pin without those maps is not provable. Otherwise refused `pending-set`; reboot required. |
+| `fence-v3-enrolled-v1_tmp` (pending set) | Reclaimed only if it holds nothing but this object's pins, every link pin is proven its own (below), and its state, owner and census maps prove it never registered (or it is retired and the caller passes `ReclaimRetired`); a link pin without those maps is not provable. Otherwise refused `pending-set`; reboot required. |
 | A graph that does not open with this object, boot and manifest | Refused `unadoptable-graph` (for example a different fence object after an upgrade). |
 | Any other `fence-*` entry, a record without a graph, or a record naming another graph | Refused (`foreign-entry`, `stale-record`, `record-mismatch`). |
 
@@ -141,6 +141,23 @@ A reclaim first renames a published graph to the pending name, then removes
 link pins before map pins, so an interrupted reclaim leaves a pending set that
 the next run can still prove and remove. A graph created without its record
 (a failed record write) has never registered and is reclaimed by the next run.
+
+A pending set has no manifest, so its pin names prove nothing about what its
+link pins hold: root could plant another graph's link pins next to zeroed maps
+of the right shape, and unlinking them would detach that graph if they were
+its last pins. Before a pending set is reclaimed, each link pin is opened and
+must be a link of this object's program with the expected link type and
+target, and that program's kernel map IDs must be exactly the IDs of the maps
+pinned in the same set that the program references in the ELF (always
+including the state and owner maps). The proof then reads those same opened
+maps. A pin that is not a link, an unreadable link or program, a duplicated
+link or program, or any other map ID refuses the set as `pending-set`
+(`pending fence links are not bound to the set's own maps`); nothing is
+unlinked. A genuine half-built set (its creator killed after some link pins,
+or before publishing) passes: maps are pinned before links, and its programs
+were loaded with its own maps. A published graph needs no extra check: its
+manifest already names every link, program and map ID and is compared with
+the kernel when it is opened.
 
 Before a retired reclaim removes anything it writes the marker
 `retired-reclaim-<boot>`, which stays for the rest of the boot. While it
