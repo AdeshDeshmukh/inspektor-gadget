@@ -180,20 +180,20 @@ type sharedProductImagePin struct {
 // reference (its tag) is not part of either digest.
 var sharedProductImagePins = []sharedProductImagePin{
 	{
-		Profile: "g19pkg64", ObjectSHA256: "395a41a463169f6e9df91ffa4e7c1bb130e879bfd841843a48994396c493c3e2",
-		ManifestDigest: "sha256:becb8a773ce2ce2393a5f8678cfea2d6c9b78c4a684b94ea2de993d8361bc308", Index: "sha256:7cdd36d4dabf365575e93c91846eb829f8754555fe79e84be7529818f0d42e6e",
+		Profile: "g19pkg64", ObjectSHA256: "81519928dd031c52843f5d334634214efc694b767b7e8f04939f63b439509f8c",
+		ManifestDigest: "sha256:93e90eb071f67c0ed075c83a80a3ee05026f936b6dec8b0782004075b5759319", Index: "sha256:a70a6e7afe2be37c2fa6d0d5799d6d8e900648312436022a2cb2fa8d0d69214b",
 	},
 	{
-		Profile: "g19pkg128", ObjectSHA256: "0f7f7071e934ef65039500d9351242db6b408de055305712d1dfa2e7b89dcc3a",
-		ManifestDigest: "sha256:2fc43094093f63f87530d1b09edf466062706db10dbbe8f3663e94ceb8ca426d", Index: "sha256:833d36a0c808f680138e29e5dbabbf5556aeeb9f3640437a037f6c8b5cf39ffc",
+		Profile: "g19pkg128", ObjectSHA256: "92b5bcffd47b1e856100ff50957d2dad938e1287bc2da49733822e9e724908e1",
+		ManifestDigest: "sha256:5198b5932d91ba470bb040bc3673b6bd71188375cd6c5560e438894a6a8dfdeb", Index: "sha256:9a113b8a3a368cd6f26c4ac42930e13ded8d5e8f4334fc462b20fe3555864d17",
 	},
 	{
-		Profile: "g19pkg256", ObjectSHA256: "8f1d10294fee32ed8edbe718d5707d673741c0092f3ce6b6eae65d6bfd68ed87",
-		ManifestDigest: "sha256:2a06b7047a32190df12f006255b1f82e1b157a9517bfe3bb6a69987c821c5508", Index: "sha256:e57a08b65911c8f9fc420bd62fd6fd1fdbd7ecb0fd24758306921d971fecfc48",
+		Profile: "g19pkg256", ObjectSHA256: "eef249d2d01ceb949eef048508d3a2deb497efead5a4310dd46490f69dc5defb",
+		ManifestDigest: "sha256:9b95697e771283e1a80f95b0b3c7d016d3e86d3775ca92a1fbc4f5c27d310bd9", Index: "sha256:e4d345f9a0d8c5ec794aa49535a28ae7d8702aab37707c361781c7956de22a20",
 	},
 	{
-		Profile: "g19pkg512", ObjectSHA256: "8de3e752a6df2a859b5b78e4baf7da70b22df6918e308ac718d391c6a3d7a623",
-		ManifestDigest: "sha256:571e570cb65ffa44f398a4946581df2f802a21df854791887c8b6a965eab65e6", Index: "sha256:1056b621306e5d6a9a3caf15e6ad698524e3357cf8d91c44e68bd7691c124acf",
+		Profile: "g19pkg512", ObjectSHA256: "a4527d2b2a6a33d09a3a2e94c7fbf1c3dbacc3aa0dd6493db17f9985b4426680",
+		ManifestDigest: "sha256:870a84194953c13b4e46b2d97bce8810a21400886a04ee01a4c3844e1edb6f0a", Index: "sha256:de79f181329013332523fba4c85322a209aff6544d8c76ed635920f0d543d467",
 	},
 }
 
