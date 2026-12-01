@@ -322,19 +322,46 @@ class MixedEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "accounting outside lifecycle"):
             validate_mixed(root, events)
 
-    def test_straddling_or_spanning_interval_is_not_containment(self):
-        for interval in ((1000, 1002), (1009, 1011), (1000, 1011), (1005, 1005)):
-            with self.subTest(interval=interval):
-                rows = [[dict(start_ns=10*i, end_ns=10*i+1) for i in range(1, 401)]]
-                rows[0][100].update(start_ns=interval[0], end_ns=interval[1])
-                events = [dict(event="transition-start", value=1001),
-                          dict(event="transition-coverage", value=dict(
-                              transition=0, probe=0, start_index=0, end_index=400,
-                              first_ns=10, last_ns=4001, action_start_ns=1001,
-                              action_end_ns=1010, samples=400)),
-                          dict(event="transition-end", value=1010)]
-                with self.assertRaisesRegex(AssertionError, "no raw observation contained"):
+    @staticmethod
+    def single_probe_transition(replace, start=1001, end=1010):
+        rows = [[dict(start_ns=10*i, end_ns=10*i+1) for i in range(1, 401)]]
+        for index, interval in replace.items():
+            rows[0][index].update(start_ns=interval[0], end_ns=interval[1])
+        events = [dict(event="transition-start", value=start),
+                  dict(event="transition-coverage", value=dict(
+                      transition=0, probe=0, start_index=0, end_index=400,
+                      first_ns=10, last_ns=4001, action_start_ns=start,
+                      action_end_ns=end, samples=400)),
+                  dict(event="transition-end", value=end)]
+        return events, rows
+
+    def test_gap_empty_or_overlapping_interval_is_not_coverage(self):
+        # Row 99 is (1000, 1001); the action is [1001, 1010].
+        for replace in ({}, {100: (1005, 1005)}, {99: (990, 1001), 100: (1001, 1001)},
+                        {100: (1009, 1020)} | {99: (1000, 1012)}, {100: (1010, 1011), 99: (995, 1001)}):
+            with self.subTest(replace=replace):
+                events, rows = self.single_probe_transition(replace)
+                with self.assertRaisesRegex(AssertionError, "no raw observation contained in or consecutively bracketing"):
                     verify_transition_coverage(events, rows, 1, range(1))
+
+    def test_consecutive_intervals_bracketing_sub_sample_action_are_coverage(self):
+        # Fails before the bracketing rule: no interval lies within the action.
+        for replace in ({100: (1000, 1002)}, {100: (1009, 1011)}, {100: (1000, 1011)}):
+            with self.subTest(replace=replace):
+                events, rows = self.single_probe_transition(replace)
+                self.assertEqual(verify_transition_coverage(events, rows, 1, range(1)), 1)
+        # m6i: a 0.2 ms owner kill while one exec sample is in flight.
+        action = 10**9
+        starts = [action + (k - 199) * 450_000 - 100_000 for k in range(400)]
+        rows = [[dict(start_ns=ts, end_ns=ts + 440_000) for ts in starts]]
+        assert rows[0][199]["start_ns"] < action < action + 200_000 < rows[0][199]["end_ns"]
+        events = [dict(event="transition-start", value=action),
+                  dict(event="transition-coverage", value=dict(
+                      transition=0, probe=0, start_index=0, end_index=400,
+                      first_ns=rows[0][0]["start_ns"], last_ns=rows[0][-1]["end_ns"],
+                      action_start_ns=action, action_end_ns=action + 200_000, samples=400)),
+                  dict(event="transition-end", value=action + 200_000)]
+        self.assertEqual(verify_transition_coverage(events, rows, 1, range(1)), 1)
 
     def test_one_nonoverlapping_probe_invalidates_transition_evidence(self):
         rows = [[dict(start_ns=10 * i, end_ns=10 * i + 1) for i in range(1, 401)] for _ in range(2)]
@@ -345,10 +372,10 @@ class MixedEvidenceTest(unittest.TestCase):
             action_start_ns=start, action_end_ns=end, samples=400)) for i in range(2)]
         events = [dict(event="transition-start", value=start), *covers,
                   dict(event="transition-end", value=end)]
-        with self.assertRaisesRegex(AssertionError, "no raw observation contained in transition 0 for probe 1"):
+        with self.assertRaisesRegex(AssertionError, "no raw observation contained in or consecutively bracketing transition 0 for probe 1"):
             verify_transition_coverage(events, rows, 1, range(2))
         rows[1][100].update(start_ns=1009, end_ns=1009)
-        with self.assertRaisesRegex(AssertionError, "no raw observation contained in"):
+        with self.assertRaisesRegex(AssertionError, "no raw observation contained in or consecutively"):
             verify_transition_coverage(events, rows, 1, range(2))
         rows[1][100].update(start_ns=1009, end_ns=1010)
         self.assertEqual(verify_transition_coverage(events, rows, 1, range(2)), 2)

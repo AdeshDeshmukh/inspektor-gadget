@@ -26,6 +26,28 @@ MIXED_TRANSITIONS = (
 )
 
 
+def transition_covered(rows, start, end):
+    """Mirror the oracle's transitionObservation.covers on archived rows.
+
+    The first row starting at or after the action start must lie within the
+    action, or it and the row just before it must bracket the action with no
+    gap between them and the action: one of the two was in flight during it.
+    """
+    after = next((k for k, row in enumerate(rows) if row["start_ns"] >= start), None)
+    if after is None or not 0 < start < end:
+        return False
+    a = rows[after]
+    if not a["start_ns"] < a["end_ns"]:
+        return False
+    if a["end_ns"] <= end:
+        return True
+    if after == 0:
+        return False
+    b = rows[after - 1]
+    return (0 < b["start_ns"] < start and b["start_ns"] < b["end_ns"] <= a["start_ns"]
+            and (b["end_ns"] > start or a["start_ns"] < end))
+
+
 def verify_transition_coverage(events, probe_rows, expected_transitions, expected_probes, phase_pairs=()):
     starts = [(i, e["value"]) for i, e in enumerate(events) if e["event"] == "transition-start"]
     ends = [(i, e["value"]) for i, e in enumerate(events) if e["event"] == "transition-end"]
@@ -68,10 +90,9 @@ def verify_transition_coverage(events, probe_rows, expected_transitions, expecte
             assert before["value"]["ends"][i] <= start_idx < end_idx <= after["value"]["starts"][i], (
                 "transition observations outside their mixed lifecycle phases"
             )
-        assert any(
-            0 < start <= row["start_ns"] < row["end_ns"] <= end
-            for row in rows[start_idx:end_idx]
-        ), f"no raw observation contained in transition {t} for probe {c['probe']}"
+        assert transition_covered(rows[start_idx:end_idx], start, end), (
+            f"no raw observation contained in or consecutively bracketing transition {t} for probe {c['probe']}"
+        )
     assert seen == expected_keys, "missing transition coverage"
     return len(covers)
 

@@ -265,7 +265,7 @@ func (f *fixture) transitionWithPolicies(action func() error, policies []sampleP
 	type observed struct {
 		probe, pod, startIndex, endIndex, first, last, count uint64
 		err                                                  error
-		contained                                            transitionObservation
+		coverage                                             transitionObservation
 	}
 	ready := make(chan struct{}, len(f.pods))
 	stop := make(chan struct{})
@@ -283,7 +283,7 @@ func (f *fixture) transitionWithPolicies(action func() error, policies []sampleP
 			before := p.probe.observed
 			result := observed{probe: uint64(probeIndex), pod: p.id, startIndex: before}
 			first := func() error { result.first = p.probe.lastStart; ready <- struct{}{}; return nil }
-			observe := func(r observation) { result.contained.observe(r, actionStart.Load()) }
+			observe := func(r observation) { result.coverage.observe(r, actionStart.Load()) }
 			for {
 				if e := p.probe.batchObserved(100, policy, first, observe); e != nil {
 					result.err = e
@@ -340,7 +340,7 @@ func (f *fixture) transitionWithPolicies(action func() error, policies []sampleP
 	close(results)
 	for result := range results {
 		err = errors.Join(err, result.err)
-		if result.first >= start || result.last <= end || result.count < 400 || !result.contained.covers(start, end) {
+		if result.first >= start || result.last <= end || result.count < 400 || !result.coverage.covers(start, end) {
 			err = errors.Join(err, fmt.Errorf("probe %d pod %d lacks proven transition coverage: first=%d start=%d end=%d last=%d count=%d", result.probe, result.pod, result.first, start, end, result.last, result.count))
 		}
 		err = errors.Join(err, f.event("transition-coverage", map[string]uint64{

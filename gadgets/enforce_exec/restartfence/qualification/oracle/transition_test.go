@@ -5,7 +5,7 @@ package main
 
 import "testing"
 
-func TestTransitionNeedsContainedRawInterval(t *testing.T) {
+func TestTransitionCoverage(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		rows []observation
@@ -26,6 +26,12 @@ func TestTransitionNeedsContainedRawInterval(t *testing.T) {
 		{"empty interval", []observation{{Start: 15, End: 15}}, false},
 		{"reversed interval", []observation{{Start: 18, End: 12}}, false},
 		{"retains contained interval past later observations", []observation{{Start: 11, End: 12}, {Start: 21, End: 30}}, true},
+		{"one interval spans action, next follows", []observation{{Start: 1, End: 30}, {Start: 31, End: 40}}, true},
+		{"consecutive intervals straddle both bounds", []observation{{Start: 1, End: 11}, {Start: 12, End: 30}}, true},
+		{"straddles start, next starts after end", []observation{{Start: 1, End: 11}, {Start: 21, End: 30}}, true},
+		{"ends before start, next straddles end", []observation{{Start: 1, End: 9}, {Start: 12, End: 30}}, true},
+		{"touching bounds without overlap", []observation{{Start: 1, End: 10}, {Start: 20, End: 30}}, false},
+		{"overlapping consecutive intervals", []observation{{Start: 1, End: 15}, {Start: 12, End: 30}}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var got transitionObservation
@@ -33,7 +39,7 @@ func TestTransitionNeedsContainedRawInterval(t *testing.T) {
 				got.observe(r, 10)
 			}
 			if got.covers(10, 20) != tt.want {
-				t.Fatalf("interval=%+v want contained=%t", got, tt.want)
+				t.Fatalf("observation=%+v want covered=%t", got, tt.want)
 			}
 		})
 	}
@@ -50,5 +56,47 @@ func TestTransitionRejectsInvalidActionAndUnpublishedStart(t *testing.T) {
 		if got.covers(bounds[0], bounds[1]) {
 			t.Fatalf("accepted invalid action bounds %v", bounds)
 		}
+	}
+}
+
+// On m6i.xlarge an owner-kill action takes 0.15-0.3 ms while one exec sample
+// takes longer, so no sample starts and ends inside it. Two consecutive
+// samples with checked verdicts that bracket it, one of them in flight
+// during the action, are the evidence.
+func TestTransitionAcceptsSubSampleActionBetweenConsecutiveSamples(t *testing.T) {
+	const action = 1_000_000_000
+	for _, tt := range []struct {
+		name       string
+		rows       []observation
+		start, end uint64
+	}{
+		{"sample in flight across the action", []observation{
+			{Start: action - 100_000, End: action + 350_000}, {Start: action + 360_000, End: action + 800_000},
+		}, action, action + 200_000},
+		{"next sample starts inside the action", []observation{
+			{Start: action - 450_000, End: action - 10_000}, {Start: action + 5_000, End: action + 440_000},
+		}, action, action + 250_000},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got transitionObservation
+			for _, r := range tt.rows {
+				got.observe(r, tt.start)
+			}
+			if !got.covers(tt.start, tt.end) {
+				t.Fatalf("sub-sample action [%d,%d] not covered by %+v", tt.start, tt.end, tt.rows)
+			}
+		})
+	}
+}
+
+func TestTransitionBracketNeedsRecordStartedBeforePublishedAction(t *testing.T) {
+	var got transitionObservation
+	got.observe(observation{Start: 1, End: 11}, 10)
+	// Observed before the action start was visible: it cannot become the
+	// first interval after the start, nor the record before a later one.
+	got.observe(observation{Start: 12, End: 30}, 0)
+	got.observe(observation{Start: 31, End: 40}, 10)
+	if got.covers(10, 20) {
+		t.Fatalf("bracketed with a record that started after the action: %+v", got)
 	}
 }
