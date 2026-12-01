@@ -91,12 +91,24 @@ func TestAuditUncertainFallbackMergedPolicyOrder(t *testing.T) {
 			Matches:  []Match{{PolicyID: fallback.ID, Revision: fallback.Revision, Action: Deny, Mode: Audit}},
 			SetRoles: map[string]string{}, AuditUnknown: map[string]bool{unknown.ID: true}, UncertainRoles: map[string]bool{unknown.ID: true}, RoleWrites: map[string]bool{unknown.ID: true},
 		}},
-		{name: "known-allow-suppresses-all-defaults", extra: Policy{
+		// Merge contract rule 4: a known audit allow lifts no foreign default
+		// deny. The audit default stays a would-deny (not an uncertain
+		// fallback, because a rule matched), and the deny drops the role.
+		{name: "known-audit-allow-keeps-audit-default", extra: Policy{
 			ID: "known", Revision: "known-revision", Mode: Audit, RootRole: "agent",
 			Rules: []Rule{{Name: "known-allow", Action: Allow, Target: Target{SetRole: "known-role"}}},
 		}, want: Decision{
-			Action: Allow, Mode: Audit,
-			Matches:  []Match{{PolicyID: "known", Revision: "known-revision", Rule: "known-allow", Action: Allow, Mode: Audit}},
+			Action: Deny, Mode: Audit, SuppressRoles: true,
+			Matches:  []Match{{PolicyID: fallback.ID, Revision: fallback.Revision, Action: Deny, Mode: Audit}, {PolicyID: "known", Revision: "known-revision", Rule: "known-allow", Action: Allow, Mode: Audit}},
+			SetRoles: map[string]string{}, AuditUnknown: map[string]bool{unknown.ID: true}, UncertainRoles: map[string]bool{unknown.ID: true}, RoleWrites: map[string]bool{unknown.ID: true, "known": true},
+		}},
+		// An enforced known allow still lifts every foreign default.
+		{name: "known-enforced-allow-suppresses-all-defaults", extra: Policy{
+			ID: "known", Revision: "known-revision", Mode: Enforce, RootRole: "agent",
+			Rules: []Rule{{Name: "known-allow", Action: Allow, Target: Target{SetRole: "known-role"}}},
+		}, want: Decision{
+			Action: Allow, Mode: Enforce,
+			Matches:  []Match{{PolicyID: "known", Revision: "known-revision", Rule: "known-allow", Action: Allow, Mode: Enforce}},
 			SetRoles: map[string]string{"known": "known-role"}, AuditUnknown: map[string]bool{unknown.ID: true}, UncertainRoles: map[string]bool{unknown.ID: true}, RoleWrites: map[string]bool{unknown.ID: true, "known": true},
 		}},
 		{name: "enforced-default-remains-blocking", extra: Policy{ID: "enforced", Revision: "enforced-revision", Mode: Enforce, Default: Deny}, want: Decision{
