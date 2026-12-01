@@ -205,6 +205,8 @@ type SharedBindingPolicy struct {
 	Class, Fallback, Rules, SetRole uint32
 	Source                          *fullpolicy.Policy
 	Container                       string
+	// ExecMap is the binding's executable-mapping gate (off by default).
+	ExecMap SharedExecMap
 	// program is the compiled Source (set by BindingSession.Publish), the
 	// source of the root epoch; object is its scope-neutral shared object
 	// (fullpolicy.CompileSharedPolicy: no generation, container or epoch),
@@ -214,6 +216,9 @@ type SharedBindingPolicy struct {
 }
 
 func (p SharedBindingPolicy) validate() error {
+	if err := p.ExecMap.validate(p.Source); err != nil {
+		return err
+	}
 	if p.Source != nil {
 		if p.Source.RootRole == "" {
 			return fmt.Errorf("shared binding policy %s has no root role", p.Source.ID)
@@ -491,6 +496,11 @@ type SharedNodeQualification struct {
 	// (borrowSharedRootBarrierFaults). Package tests only.
 	rootBarrier       func(gc operators.GadgetContext, receipts map[string]*operators.NativeAttachment) error
 	rootBarrierFaults func(gc operators.GadgetContext) (sharedRootBarrierFaultRead, error)
+	// execMap replaces the executable-mapping gate's start self-test
+	// (verifySharedExecMap), execMapFaults its fault reader
+	// (borrowSharedExecMapFaults). Package tests only.
+	execMap       func(gc operators.GadgetContext) error
+	execMapFaults func(gc operators.GadgetContext) (sharedRootBarrierFaultRead, error)
 	// newProductPublisher replaces the product publisher borrowed from the
 	// host gadget context (borrowSharedProductPublisher). Package tests only.
 	newProductPublisher func(operators.GadgetContext, *operators.NativeResources) (SharedRoutePublisher, error)
@@ -616,10 +626,17 @@ func startSharedNode(ctx context.Context, config SharedNodeConfig, start func(co
 
 // Bind prepares trusted physical inputs only. Kernel root authorization and
 // publication are separate unavailable operations; this cannot report Ready.
-// A cgroup's physical account (pins, route slot and last route publication)
-// is retained until node destruction: binding the same cgroup again after
-// Remove inherits that account's route slot and route state, including a
-// WithdrawPending last-good route; Inspect reports it as the new session's.
+// On a live node, Remove before any publication, registration, withdrawal,
+// faulted/unconfirmed route outcome or pre-commit AdoptionRefusedIdentity
+// refusal frees the binding's route slot, pins and scope entry without marking
+// the cgroup withdrawn (a failed pin close frees the slot but keeps the
+// n.scopes entry counted toward capacity until teardown, and a concurrent Bind
+// can briefly observe ErrSharedBindingCapacity while pins close). Otherwise
+// (including non-live nodes) a cgroup's physical account (pins, route slot and
+// last route publication) is retained until recycle or node destruction:
+// binding the same cgroup again after Remove inherits that account's route
+// slot and route state, including a WithdrawPending last-good route; Inspect
+// reports it as the new session's.
 func (n *NodeEnforcer) Bind(ctx context.Context, c SharedBindingConfig) (*BindingSession, error) {
 	return n.bindPhysicalScope(ctx, c)
 }
@@ -757,8 +774,14 @@ func checkPublishedRoute(last sharedLiveRoute, state SharedRouteState, cgroup ui
 	return nil
 }
 
-// Remove retires the logical session, not its retained physical history account.
-// Nonzero generations still require the unavailable authenticated withdrawal.
+// Remove retires the logical session, and on a live node frees the route
+// slot, pins and scope entry when the binding was removed before its first
+// publication, registration, withdrawal, faulted/unconfirmed route outcome or
+// pre-commit AdoptionRefusedIdentity refusal (without marking the cgroup
+// withdrawn; a failed pin close frees the slot but keeps the n.scopes entry
+// counted toward capacity until teardown). Otherwise (including non-live nodes)
+// the physical account stays retained until recycle or node destruction, and
+// nonzero generations still require withdrawal.
 func (s *BindingSession) Remove(ctx context.Context, expectedGeneration uint64) error {
 	return s.removePhysicalSession(ctx, expectedGeneration)
 }

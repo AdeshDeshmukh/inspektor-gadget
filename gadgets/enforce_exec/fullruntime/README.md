@@ -376,10 +376,10 @@ image runs on every kernel the product gate admits.
 
 | Profile | Image (local reference) | Manifest digest | Index digest |
 |---|---|---|---|
-| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:c81ec63b28c6ae895ce67fe64254d5fee2ba67b3fed500d7e6e44278d1d52c95` | `sha256:501be35185c1882713093c18d6c72f008166843046c32e407ef661849c361c0f` |
-| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:746c11ace33245d2357ebb216b5eb7ce6115cdcec8687a4d4ae573dd7db20e6e` | `sha256:1b8adc5e586849d2d6e00270c4597afee0afd91f3d51513b4760360c017383a0` |
-| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:1e243b0328c7f087aec1b6ee1655cdbd8016aec4e6ff93b71c58fbac8b12dfe9` | `sha256:83b18f853c55b25a448134191c4fb5d441d75f79dc2e3696dab7d694fb9a77e3` |
-| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:31a7a4f852ed2db88065edef0408ee4d618db5b158ecf8d8dee64e8dcc474fa0` | `sha256:411432979608b026451e0d08b162592e2f7985cef1b19dd288fd383e9ad32d09` |
+| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:becb8a773ce2ce2393a5f8678cfea2d6c9b78c4a684b94ea2de993d8361bc308` | `sha256:7cdd36d4dabf365575e93c91846eb829f8754555fe79e84be7529818f0d42e6e` |
+| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:2fc43094093f63f87530d1b09edf466062706db10dbbe8f3663e94ceb8ca426d` | `sha256:833d36a0c808f680138e29e5dbabbf5556aeeb9f3640437a037f6c8b5cf39ffc` |
+| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:2a06b7047a32190df12f006255b1f82e1b157a9517bfe3bb6a69987c821c5508` | `sha256:e57a08b65911c8f9fc420bd62fd6fd1fdbd7ecb0fd24758306921d971fecfc48` |
+| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:571e570cb65ffa44f398a4946581df2f802a21df854791887c8b6a965eab65e6` | `sha256:1056b621306e5d6a9a3caf15e6ad698524e3357cf8d91c44e68bd7691c124acf` |
 
 The reference (tag) is not part of either digest.
 
@@ -516,7 +516,14 @@ product object, new pins and a new qualification.
   at most two enforced containers per node. A third `Bind` is refused with
   `ErrSharedBindingCapacity`. A removed binding still counts until its route
   is recycled (its TASK credits returned), so a slot can be busy for a short
-  time after `Remove`.
+  time after `Remove`. On a live node, a binding removed before its first
+  publication frees its route slot without withdrawing the cgroup, except after
+  an unknown or unreadable first-publish outcome (slot stays latched or
+  faulted), a pre-commit `AdoptionRefusedIdentity` refusal (withdrawn with no
+  poller, slot held until teardown), or a failed pin close (its `n.scopes`
+  entry stays retained and counts toward binding capacity until teardown; a
+  concurrent `Bind` can also briefly see `ErrSharedBindingCapacity` while pins
+  close); non-live nodes keep their physical scopes until teardown.
 - **TASK and WORK per binding**: `g19pkg64` 64 / 8, `g19pkg128` 128 / 32,
   `g19pkg256` 256 / 32, `g19pkg512` 512 / 16. node-agent uses
   `g19pkg128`. WORK bounds concurrent evaluations: 32 WORK give a burst of
@@ -584,7 +591,7 @@ with type 0), `mount`, `move_mount`, `umount` and the new mount API.
   per exact cgroup, like the exec verdict
   ([Scope, runtime helpers and operator consent](#scope-runtime-helpers-and-operator-consent)).
 - **Programs.** Seven `rb_*` programs are in the pinned attach set
-  (`sharedCandidateAttachSet`, 13 trampoline links in all). The barrier's
+  (`sharedCandidateAttachSet`, 15 trampoline links in all). The barrier's
   `task_alloc` body runs inline in `opaque_real_owner_child_source_candidate`,
   right after the previous verdict check and before the birth claim: a
   denied clone takes no birth claim, TASK or WORK (only the D1 witness mark,
@@ -641,6 +648,115 @@ with type 0), `mount`, `move_mount`, `umount` and the new mount API.
   covers only tasks of a Strict binding in its exact cgroup: never an Audit
   binding, nor a task outside that cgroup. A host that requires the workload
   seccomp contract keeps it.
+
+### Executable-mapping gate
+
+The exec verdict runs at `bprm_check_security`, so it sees only the program
+that starts. Code can also run through a mapping, with no exec: the dynamic
+loader started by hand (`ld.so /tmp/x`), `LD_PRELOAD`, `dlopen`. The product
+objects carry a gate for this (`full/shared_exec_map.h`): `em_mmap_file`
+(`lsm/mmap_file`, a new mapping with `PROT_EXEC`) and `em_file_mprotect`
+(`lsm/file_mprotect`, an `mprotect` that adds `PROT_EXEC`).
+
+- **Switch.** `SharedBindingPolicy.ExecMap` (`Judge`, `DenyAnonymous`), off
+  by default. The publisher writes it into the binding's snapshot metadata
+  (`se_snapshot_metadata.exec_map_flags`), so the gate, the image handle and
+  the policy change in one publish. The publisher refuses `Judge` with
+  `ErrSharedImageIndexUnavailable` when the binding has no sealed image set;
+  the caller decides whether to publish the policy without the gate. BPF
+  refuses the metadata when `JUDGE` has no handle or an option has no
+  `JUDGE`.
+- **Rule.** The gate judges the mapped file by its image provenance
+  (`se_image_classify`) and reads no path. From the image: allowed. Not from
+  the image, or UNKNOWN (a read fault, a snapshot record that moved twice
+  during the lookup): Strict denies (`EACCES`), Audit allows and reports. A
+  policy publish that moves the record during a lookup is retried once
+  against the new ACTIVE record, so a publish does not break a mapping that
+  both records allow. The flags are trusted only from a record read whole:
+  a record that moved before it was read is never taken as "gate off". When
+  it moves again during the retry, whether the gate is on is not known, so
+  Strict denies that one mapping (UNKNOWN), also for a binding without the
+  gate. For `file_mprotect` on overlayfs, `vma->vm_file` is the
+  backing file; the gate checks that the outer path it was opened for is on
+  the container's own overlay, then runs the classifier's layer checks.
+- **Anonymous memory** is allowed and counted, and judged as "not from the
+  image" only under `DenyAnonymous`: a `MAP_ANONYMOUS` mapping (a JIT), a file
+  on a kernel-internal shmem or hugetlbfs mount (memfd, `MAP_SHARED |
+  MAP_ANONYMOUS`, SysV shm including `shmat` with `SHM_EXEC`, a hugetlb
+  memfd: classifier premise P12), and `/dev/zero`. A JIT that maps its code
+  twice (one RW view, one RX view of a memfd or of shared memory) runs. A
+  written private file mapping made executable is the same class: its
+  written pages hold the workload's own bytes. A file on a tmpfs that
+  userspace mounted (`/dev/shm`, POSIX `shm_open`) is a file: not from the
+  image. `DenyAnonymous` is not W^X: a writable and executable private
+  mapping of an image file, an `mprotect` that adds `PROT_WRITE` to an
+  executable mapping, `brk` under `READ_IMPLIES_EXEC` and writes through
+  `/proc/self/mem` are not judged. With `DenyAnonymous`, an image library
+  with text relocations is denied (its written mapping is the anonymous
+  class).
+- **Program-file exemption.** When the policy can allow a program that is
+  not from the image (an allow default, or an allow rule without a target
+  `FromImage: true`), the publisher sets `EXE_EXEMPT`: a mapping of the
+  program file that the exec verdict allowed for this process is allowed,
+  in both hooks (so text relocations of that program work). The file is the
+  engine's own record, written at `bprm_committed_creds` on the thread group
+  leader (`exec_map_exe`), never `mm->exe_file`, which userspace can change
+  (`PR_SET_MM_EXE_FILE`, `PR_SET_MM_MAP`). A child made by fork without exec
+  has no record of its own and gets no exemption. The record is the file's
+  `{dev, ino}`: a program that a path rule allows on a writable mount can be
+  rewritten after it started and then mapped under the exemption. Allow a
+  non-image program by path only on a read-only mount.
+- **Coverage.** The same as the root barrier: the ACTIVE route of the task's
+  exact cgroup, Strict enforces, Audit reports. The gate takes no claim: it
+  reads the route's ACTIVE snapshot record under the route lock, classifies,
+  and checks under the lock that the same record is still ACTIVE. That is
+  enough because `active_serial` is never reused in one slot incarnation,
+  and an ACTIVE record holds its image reference.
+- **Verdicts.** One event per denied (Strict) or would-deny (Audit) mapping
+  on its own ring, `exec_map_events`, the `execmap` datasource
+  (`SharedExecMapDataSource`): the hook, the file's dev and inode, the
+  reason, the class, the route generation, and a path at `mmap` (information
+  only, never an input of the verdict). A `dlopen` loop in Audit therefore
+  never pushes out exec verdicts; a full ring counts `exec_map_event_counters`
+  LOST, and the verdict never depends on delivery. Counters per binding slot
+  and per CPU: `exec_map_counters`.
+- **Fail closed.** A route invariant fault in a covered cgroup denies every
+  executable mapping there, in Audit too, with or without the gate: the
+  class is not known, as for the root barrier. So one route fault breaks
+  every dynamic exec, `dlopen` and JIT in that cgroup. `exec_map_faults`
+  counts these faults and Strict UNKNOWN results (an Audit UNKNOWN denies
+  nothing: it is counted and reported, never a fault). It is a fail-closed
+  class of its own (`FailClosedExecMap`, `SharedFailClosedHealth.ExecMap`), like the
+  barrier: outside Total, Degraded on a fault in the last 60 s, NotReady
+  above 0.1 % over 5 min.
+- **Self-test.** At start, after the root barrier's check and before the
+  attach canary, `verifySharedExecMap` names one agent thread in
+  `exec_map_probe` (a random thread name). For that thread only, the gate
+  judges an uncovered mapping as Strict with no image index. Both programs
+  must refuse a file mapping (the agent's own binary) and mark the probe
+  entry; anonymous memory and a memfd mapped `PROT_EXEC` must stay allowed.
+  A failure is NotReady. The entry only adds denials, to one agent thread.
+  The attach canary still does not wait for `em_file_mprotect` (a fork,
+  exec and exit need not call it); the self-test proves it.
+- **What it gives.** It stops the loader, `LD_PRELOAD` and `dlopen` from
+  mapping a file that is not from the image, in a Strict binding. Code that
+  the workload copies or writes into memory itself is the anonymous class.
+  It does not stop image code from running other image code: the loader
+  started by hand on an image program (`ld.so /usr/bin/id`) maps only image
+  files. An exec deny rule for the loader's path closes that case, with no
+  kernel change: node-agent adds it itself (`node-agent-loader-deny` on
+  `/**/ld-*.so*`) to every exec section that denies by path or by default.
+  An image interpreter that maps an image program's segments itself stays
+  open.
+- **Known limits.** Libraries that a device hook bind-mounts from the host
+  (the NVIDIA container toolkit's `libcuda.so`, `libnvidia-ml.so`) and native
+  code installed at run time (`pip install` of a native wheel, a native addon
+  in a writable `node_modules`, a Java library that unpacks a `.so` to
+  `/tmp`) are not from the image: Strict denies them, Audit reports them.
+  So is a POSIX shared memory file (`shm_open`, a file on the `/dev/shm`
+  tmpfs): its path is visible and writable by other processes, so it stays a
+  file, not anonymous memory. JITs that map code twice use a memfd, which is
+  anonymous memory.
 
 ### Future work (not implemented)
 
@@ -1196,6 +1312,14 @@ is counted and reported with the container identity:
 - `AdoptionFinishRefused`: finish refused the adoption for any other reason.
 - `AdoptionAuthentication`: a product command failed authentication.
 - `AdoptionDeadline`: the start deadline expired.
+- `AdoptionReleaseStuck` (added to the refused slot's report, counted once
+  per release): the refused route's release (withdraw, then recycle) did
+  not complete within 30 retries of one step (contended, unclean, or a
+  command error: all retried), or ended on another, non-retryable code. The
+  report names the step, its last code, error and attempts (refreshed on
+  every later failure, also of the next step); the node is
+  **Degraded**; the slot stays occupied (fail-closed) and a contended step
+  keeps retrying (IG #51).
 - `AdoptionQuarantineIncomplete`: the quarantine still missed entries after
   3 attempts. **Degraded**, with the marked and missed counts. The route then
   stays latched until node teardown and is never withdrawn, in Strict or
@@ -1226,10 +1350,21 @@ per-node counters by reason, `AdoptionStuck` included) and `Ready`
 
 `Remove` never withdraws a slot whose adoption was refused: a withdrawn route
 allows every remaining task. It reports withdraw pending, and only the
-slot's poller releases it.
+slot's poller releases it. The release frees the slot and its binding
+capacity at once, also while the refused session is still bound: a host
+that keeps the binding until its container ends does not hold one of the
+node's two slots for the container's whole life.
 
 A normal `Remove` withdraws the route, then recycles it in the background,
 retrying while TASK credits are still held, and frees the slot for reuse.
+On a live node, a binding removed before its first publication frees its route
+slot without withdrawing the cgroup, except after an unknown or unreadable
+first-publish outcome (latched/faulted until teardown), a pre-commit
+`AdoptionRefusedIdentity` refusal (withdrawn with no poller, held until
+teardown), or a failed pin close (the `n.scopes` entry stays retained and
+counts toward capacity until teardown; a concurrent `Bind` can briefly hit
+`ErrSharedBindingCapacity` while pins close); non-live nodes retain their
+physical scopes until teardown.
 A refused recycle keeps the slot reserved and is a sticky node fault.
 
 Strict publication is refused unless the agent runs in the initial pid and
@@ -1347,8 +1482,9 @@ link).
   bprm_check_security. The shared candidate's D1 objects also take one link
   on each of the seven root barrier hooks (path_chroot, sb_pivotroot,
   userns_create, capable, sb_mount, move_mount, sb_umount; see
-  [Root barrier](#root-barrier)), so `K` is 1 there. The link limit of those
-  trampolines was not measured; it is the same
+  [Root barrier](#root-barrier)) and on mmap_file and file_mprotect (the
+  [executable-mapping gate](#executable-mapping-gate)), so `K` is 1
+  there. The link limit of those trampolines was not measured; it is the same
   `BPF_MAX_TRAMP_LINKS`, shared with every other BPF LSM user of the hook
   (for example another security agent on `capable` or `sb_mount`).
 * **Packaged attach set.** The candidate's ELF has 13 programs on

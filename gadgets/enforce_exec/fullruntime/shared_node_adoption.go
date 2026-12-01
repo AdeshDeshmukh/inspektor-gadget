@@ -63,6 +63,14 @@ func (n *NodeEnforcer) adoptionDegraded() error {
 		if st.Stuck {
 			reason += ", " + AdoptionStuck
 		}
+		if st.ReleaseStuck {
+			reason += fmt.Sprintf(", %s at %s after %d attempts (code %d%s)", AdoptionReleaseStuck, st.ReleaseStep, st.ReleaseAttempts, st.ReleaseCode, func() string {
+				if st.ReleaseErr == "" {
+					return ""
+				}
+				return ": " + st.ReleaseErr
+			}())
+		}
 		result = errors.Join(result, fmt.Errorf("degraded: slot %d cgroup %d init %d adoption refused (%s; marked %d, missed %d, gone %d)",
 			st.Slot, st.Cgroup, st.InitTGID, reason, st.Marked, st.Missed, st.Gone))
 	}
@@ -136,8 +144,8 @@ func (n *NodeEnforcer) freeRecycledSlot(a *sharedPhysicalScope, slot uint32) {
 	n.host.scopeSlots[slot] = nil
 	a.native.reserved = false
 	// Reached from the recycle loop of a Remove's withdrawal (the session is
-	// being removed) or, for a refused adoption, only once its session is
-	// gone (releasedAdoptionSlot, removePhysicalSession).
+	// being removed) or from the poller's release of a refused adoption,
+	// whether or not its session is still bound (releasedAdoptionSlot).
 	if !a.withdrawn || n.scopes[a.cgroup] != a {
 		return
 	}
@@ -222,8 +230,12 @@ func checkSharedInitNamespaces() error {
 
 // releasedAdoptionSlot is the poller's callback after it withdrew and
 // recycled a refused adoption's slot (the kernel route is FREE). The
-// account becomes withdrawn (terminal); if its session was already removed
-// the slot is freed and the account retired now, otherwise Remove frees it.
+// account becomes withdrawn (terminal), the slot is freed and the account
+// retired now, even while its session is still bound: a refused session
+// never publishes again, and a host keeps a binding while its container
+// lives, so waiting for Remove would hold one of the node's few route
+// slots for that container's whole life (IG #44). Remove then has nothing
+// left to withdraw or free.
 func (n *NodeEnforcer) releasedAdoptionSlot(slot uint32, cgroup uint64) {
 	n.mu.Lock()
 	var a *sharedPhysicalScope
@@ -244,10 +256,5 @@ func (n *NodeEnforcer) releasedAdoptionSlot(slot uint32, cgroup uint64) {
 	a.released = true
 	n.markWithdrawn(cgroup) // account lock, then node lock
 	a.mu.Unlock()
-	n.mu.Lock()
-	bound := n.bindings[cgroup] != nil
-	n.mu.Unlock()
-	if !bound {
-		n.freeRecycledSlot(a, slot)
-	}
+	n.freeRecycledSlot(a, slot)
 }

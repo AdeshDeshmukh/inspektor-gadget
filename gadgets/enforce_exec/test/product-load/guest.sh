@@ -111,6 +111,20 @@ wait_no_progs() { # seconds
 	return 1
 }
 
+# child_said log: the restart child's log holds a PRODUCT-CHILD READY or
+# REFUSED line. It runs while the child attaches, and the kernel witness
+# refuses StartNode when an exec or fork straddles the attach
+# (ErrSharedKernelWitnessRetryable). So it and its wait loop use bash
+# builtins only: no grep or sleep, no command or process substitution.
+# TICK is a FIFO nobody writes: `read -t 0.1 -u "$TICK"` sleeps 0.1 s.
+mkfifo "$WORK/tick" || die "cannot create the tick FIFO"
+exec {TICK}<>"$WORK/tick" || die "cannot open the tick FIFO"
+child_said() {
+	local log=
+	IFS= read -r -d '' log 2>/dev/null <"$1" # the child may not have created it yet
+	[[ $'\n'$log == *$'\n''PRODUCT-CHILD READY'* || $'\n'$log == *$'\n''PRODUCT-CHILD REFUSED'* ]]
+}
+
 # dmesg_check stream: the kernel log since the start (cleared there, so a
 # wrapped ring buffer cannot hide or shift anything) has no splat. A dmesg
 # or grep error (grep exit 2) fails the row.
@@ -258,10 +272,11 @@ for p in $PRODUCT_LOAD_PROFILES; do
 	env "${common[@]}" IG_SHARED_PRODUCT_CHILD=1 unshare -m "$TEST" -test.v -test.count=1 -test.timeout=10m \
 		-test.run '^TestSharedProductNodeReadyAttached$' >"$clog" 2>&1 &
 	pid=$!
+	# The child attaches while this loop waits: builtins only (see child_said).
 	for ((i = 0; i < 3000; i++)); do
-		grep -qE '^PRODUCT-CHILD (READY|REFUSED)' "$clog" && break
+		child_said "$clog" && break
 		kill -0 "$pid" 2>/dev/null || break
-		sleep 0.1
+		read -r -t 0.1 -u "$TICK" _
 	done
 	check "$E" restart_child_ready "child printed PRODUCT-CHILD READY" -- bash -c 'grep -qx "PRODUCT-CHILD READY" "$1" && ! grep -q "^PRODUCT-CHILD REFUSED" "$1"' _ "$clog"
 	# Positive control of the leftover probes: the live child's programs and

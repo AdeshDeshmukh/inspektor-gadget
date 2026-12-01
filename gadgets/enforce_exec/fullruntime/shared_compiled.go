@@ -164,11 +164,13 @@ func (s *BindingSession) publishableLocked(ctx context.Context) (SharedRoutePubl
 // the account lock are held.
 func (s *BindingSession) routeInitLocked() (SharedInitIdentity, error) {
 	a := s.account
-	if !a.native.reserved {
-		return SharedInitIdentity{}, fmt.Errorf("binding has no route slot")
-	}
+	// Withdrawn first: a refused adoption's slot is freed at its release
+	// while the session may still be bound, and that session stays terminal.
 	if a.withdrawn {
 		return SharedInitIdentity{}, ErrSharedBindingWithdrawn
+	}
+	if !a.native.reserved {
+		return SharedInitIdentity{}, fmt.Errorf("binding has no route slot")
 	}
 	init, err := a.initIdentity()
 	if err != nil {

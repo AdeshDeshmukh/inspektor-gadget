@@ -3763,8 +3763,49 @@ static void opaque_route_recycle_waits_for_both_owner_accounts(void)
 	assert(se_owk_route_recycle(0, &snapshots) == SE_OL_CORRUPT &&
 	       routes[0].phase == SE_ROUTE_WITHDRAWN);
 	work_accounts[0].bits = 0;
+	accounts[0].scope = 10;
+	accounts[0].incarnation = 1;
 	assert(se_owk_route_recycle(0, &snapshots) == SE_OL_OK &&
 	       routes[0].phase == SE_ROUTE_FREE && !held && !lock_errors);
+	/* IG #51: the recycled route's empty accounts are unstamped. */
+	assert(!accounts[0].scope && !accounts[0].incarnation &&
+	       !work_accounts[0].scope && !work_accounts[0].incarnation);
+}
+/* IG #51: a route that never charged its accounts (an adoption refused at
+ * verify) after a route that did recycles: the previous route's stamps are
+ * gone with its recycle, never "an account of another route". An account
+ * stamped by another route, or still charged, is never cleared. */
+static void opaque_route_recycle_reused_slot_without_charges(void)
+{
+	reset();
+	struct se_binding_snapshots snapshots = { .scope = 10 };
+	routes[0] = (struct se_route_anchor){
+		.incarnation = 1, .scope = 10, .payload_slot = 0,
+		.phase = SE_ROUTE_WITHDRAWN,
+	};
+	accounts[0].scope = work_accounts[0].scope = 10;
+	accounts[0].incarnation = work_accounts[0].incarnation = 1;
+	assert(se_owk_route_recycle(0, &snapshots) == SE_OL_OK &&
+	       routes[0].phase == SE_ROUTE_FREE);
+	/* The next route on the slot is refused before any charge. */
+	routes[0] = (struct se_route_anchor){
+		.incarnation = 2, .scope = 20, .payload_slot = 0,
+		.phase = SE_ROUTE_WITHDRAWN,
+	};
+	snapshots.scope = 20;
+	assert(se_owk_route_recycle(0, &snapshots) == SE_OL_OK &&
+	       routes[0].phase == SE_ROUTE_FREE && !held && !lock_errors);
+	/* Stale stamps of another route (pre-fix state) stay CORRUPT: the
+	 * health check is unchanged. */
+	routes[0] = (struct se_route_anchor){
+		.incarnation = 3, .scope = 30, .payload_slot = 0,
+		.phase = SE_ROUTE_WITHDRAWN,
+	};
+	snapshots.scope = 30;
+	accounts[0].scope = 10;
+	accounts[0].incarnation = 1;
+	assert(se_owk_route_recycle(0, &snapshots) == SE_OL_CORRUPT &&
+	       routes[0].phase == SE_ROUTE_WITHDRAWN && accounts[0].scope == 10);
 }
 static void opaque_task_open_is_one_exact_lexical_lease(void)
 {
@@ -4746,6 +4787,7 @@ int main(void)
 	opaque_work_fault_cleanup_retains_quarantined_credit();
 	opaque_work_reaper_quarantines_account_contradiction();
 	opaque_route_recycle_waits_for_both_owner_accounts();
+	opaque_route_recycle_reused_slot_without_charges();
 	opaque_semantic_constructor_abort_retains_charge();
 	opaque_unpublished_child_roles_use_exact_constructor();
 	opaque_second_account_partition();

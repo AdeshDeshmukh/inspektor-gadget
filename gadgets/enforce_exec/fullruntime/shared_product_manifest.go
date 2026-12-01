@@ -12,10 +12,10 @@ package fullruntime
 // sharedProductManifestMaps and sharedProductManifestPrograms are the exact
 // map and program name sets of the shared product object, generated from
 // the product objects with sha256:
-//   - 8621ad3ce16dfbc3f966dd3ce4c78306da328e59edcda41f13a72de027f5879c
-//   - f67aaf9bb71d4b3c6902fea7f5aa00f6cb565904b01019fb8a33f8907986dd10
-//   - 77cca2db878a3dbd32ab9180c52522bcf023075f000591ea42756d8968373042
-//   - c0d64c970473d27216300e78482e429af7b0fdf2eb49d2af8c72b46827ffea5b
+//   - 0f7f7071e934ef65039500d9351242db6b408de055305712d1dfa2e7b89dcc3a
+//   - 395a41a463169f6e9df91ffa4e7c1bb130e879bfd841843a48994396c493c3e2
+//   - 8f1d10294fee32ed8edbe718d5707d673741c0092f3ce6b6eae65d6bfd68ed87
+//   - 8de3e752a6df2a859b5b78e4baf7da70b22df6918e308ac718d391c6a3d7a623
 //
 // Product admission refuses any other name set (validateSharedProductManifest).
 var sharedProductManifestMaps = []string{
@@ -24,6 +24,12 @@ var sharedProductManifestMaps = []string{
 	"d1_exec_marks",
 	"d1_fork_marks",
 	"d1_witness",
+	"exec_map_counters",
+	"exec_map_event_counters",
+	"exec_map_events",
+	"exec_map_exe",
+	"exec_map_faults",
+	"exec_map_probe",
 	"opaque_birth_failed_retired",
 	"opaque_birth_outcomes",
 	"opaque_birth_receipt_zero",
@@ -117,6 +123,8 @@ var sharedProductManifestMaps = []string{
 var sharedProductManifestPrograms = []string{
 	"d1_witness_exec",
 	"d1_witness_fork",
+	"em_file_mprotect",
+	"em_mmap_file",
 	"opaque_real_adopt_finish",
 	"opaque_real_adopt_quarantine",
 	"opaque_real_adopt_task",
