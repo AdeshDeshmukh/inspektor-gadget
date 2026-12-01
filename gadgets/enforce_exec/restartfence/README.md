@@ -116,6 +116,14 @@ owner, every exec in a marked Strict pod returns EPERM, with no time limit.
 `Close`, a stopped agent, and a deleted DaemonSet or namespace neither
 detach nor lift the guard.
 
+A container that starts or restarts while node-agent is down has a new
+cgroup, so it is not a listed child and gets the pod fallback. The fallback
+is Strict when any child of the pod is Strict (an Audit fallback with a
+Strict child is refused, see `pod_linux.go`). Such a container, even an
+Audit or Off one, cannot exec its entrypoint and crash-loops until
+node-agent is back and hands it over. This is the intended fail-closed
+trade-off, and the one exception to "Audit is never blocked".
+
 | Action | Effect on the node |
 |---|---|
 | Reboot | bpffs pins do not survive, so the graph is gone. A designated start opens only an existing enrolled graph: it never creates one, and its startup enrollment is bound to the old boot ID. It refuses, and node-agent starts no product exec engine. |
