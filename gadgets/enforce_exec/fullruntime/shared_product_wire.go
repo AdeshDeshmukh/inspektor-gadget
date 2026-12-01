@@ -17,7 +17,8 @@ const (
 	sharedProductWithdrawRequestBytes = 48  // struct opaque_real_route_withdraw_request
 	sharedProductRecycleRequestBytes  = 32  // struct opaque_real_route_recycle_request
 	sharedProductAdoptRequestBytes    = 40  // struct opaque_real_adopt_request
-	sharedProductAdoptStateBytes      = 120 // struct opaque_real_adopt_state
+	sharedProductAdoptStateBytes      = 128 // struct opaque_real_adopt_state
+	sharedProductBindingRootBytes     = 48  // struct se_binding_root
 	sharedProductDropRequestBytes     = 48  // struct opaque_real_route_drop_request
 )
 
@@ -64,6 +65,13 @@ type sharedProductAdoptState struct {
 	Faults, Finishes, Gone, Recorded                       uint32
 	Generation, Cgroup, Scope, LastCgroup                  uint64
 	InitStartTicks, InitMountNS, InitRole                  uint64
+	// Unrooted is finish's root refusal (real_owner_task_ns_root): 0 none,
+	// 1 the init's fs root is not its mount namespace's root, 2 unprovable.
+	Unrooted uint32
+	// UserNS is finish's user namespace refusal
+	// (real_owner_task_host_userns): 0 none, 1 the init is not in the
+	// initial user namespace, 2 unprovable.
+	UserNS uint32
 }
 
 func decodeSharedProductAdoptState(raw []byte) (sharedProductAdoptState, error) {
@@ -78,6 +86,24 @@ func decodeSharedProductAdoptState(raw []byte) (sharedProductAdoptState, error) 
 		Exiting: u32(44), Faults: u32(48), Finishes: u32(52), Gone: u32(56), Recorded: u32(60),
 		Generation: u64(64), Cgroup: u64(72), Scope: u64(80), LastCgroup: u64(88),
 		InitStartTicks: u64(96), InitMountNS: u64(104), InitRole: u64(112),
+		Unrooted: u32(120), UserNS: u32(124),
+	}, nil
+}
+
+// sharedBindingRoot is the part of struct se_binding_root the binding
+// status reads: the binding scope the record is for and its root mismatch
+// count (passes whose root was not the anchor: every path fact UNKNOWN).
+type sharedBindingRoot struct {
+	Scope, RootMismatches uint64
+}
+
+func decodeSharedBindingRoot(raw []byte) (sharedBindingRoot, error) {
+	if len(raw) != sharedProductBindingRootBytes {
+		return sharedBindingRoot{}, fmt.Errorf("binding root is %d bytes, want %d", len(raw), sharedProductBindingRootBytes)
+	}
+	return sharedBindingRoot{
+		Scope:          binary.LittleEndian.Uint64(raw[0:]),
+		RootMismatches: binary.LittleEndian.Uint64(raw[40:]),
 	}, nil
 }
 
@@ -139,5 +165,7 @@ func sharedFinishDetailOf(state sharedProductAdoptState, route sharedProductRout
 		Exiting:        state.Exiting != 0,
 		Bad:            uint64(state.Bad),
 		ExitingCount:   uint64(state.Exiting),
+		Unrooted:       state.Unrooted,
+		UserNS:         state.UserNS,
 	}
 }

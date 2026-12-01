@@ -35,10 +35,10 @@ import (
 // pinned toolchain at the neutral paths; testdata/shared_product_objects.tsv
 // mirrors them.
 var sharedProductObjects = map[string]string{
-	"g19pkg64":  "395a41a463169f6e9df91ffa4e7c1bb130e879bfd841843a48994396c493c3e2",
-	"g19pkg128": "0f7f7071e934ef65039500d9351242db6b408de055305712d1dfa2e7b89dcc3a",
-	"g19pkg256": "8f1d10294fee32ed8edbe718d5707d673741c0092f3ce6b6eae65d6bfd68ed87",
-	"g19pkg512": "8de3e752a6df2a859b5b78e4baf7da70b22df6918e308ac718d391c6a3d7a623",
+	"g19pkg64":  "db2b539c1364e32227f2e984a5376e5e77559bf125bc7d0c9089ccb68e5f8177",
+	"g19pkg128": "4c7ad43c5ca93dddbdcaef2d7a2ff4156f1ab0be81abb67ba95c1cb13a62d2da",
+	"g19pkg256": "d648bbf9c880c3e716f4651b2b3da2c1a25ad20c48e37536e6b022b25a26a304",
+	"g19pkg512": "148fc72d630ff0b1d6380afc964b76d09862dad27d209fb0ba10e651887a712e",
 }
 
 // sharedProductObject reports whether digest is a product object of this

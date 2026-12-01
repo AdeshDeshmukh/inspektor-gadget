@@ -6226,12 +6226,16 @@ static __always_inline int real_owner_utf8(const __u8 *bytes, __u32 n)
  * (opaque_real_adopt_finish) from the adopted init before the route's
  * adopting word clears: no claim of the binding is evaluated earlier. scope
  * names the binding the record is for (written last, re-checked by the
- * reader). RDONLY to userspace. */
+ * reader). root_mismatches counts this binding's passes whose root was not
+ * the anchor (SE_PF_ROOT_MISMATCH of a known anchor: every path fact
+ * UNKNOWN); zeroed by the finish that records the anchor. RDONLY to
+ * userspace (the binding status reads root_mismatches). */
 struct se_binding_root {
 	__u64 scope, init_start, root_ino;
 	__u32 init_tgid, mntns, root_mnt_id, root_dev;
+	__u64 root_mismatches;
 };
-_Static_assert(sizeof(struct se_binding_root) == 40, "binding root anchor");
+_Static_assert(sizeof(struct se_binding_root) == 48, "binding root anchor");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
 	__uint(max_entries, SE_PROFILE_BINDINGS);
@@ -6343,8 +6347,22 @@ static __always_inline int real_owner_binding_init(struct task_struct *task,
 		return 0;
 	return start / (1000000000ULL / 100) == a->init_start;
 }
+/* The per-binding SE_PF_ROOT_MISMATCH count (se_binding_root
+ * root_mismatches). The key is the anchor's own slot field (no stack). A
+ * slot is recycled only after its TASK account drained, so a pass of the
+ * old binding never counts against the next one. */
+static __always_inline void real_owner_root_miss(const struct se_pf_anchor *a)
+{
+	if (!a->known || a->slot >= SE_PROFILE_BINDINGS)
+		return;
+	struct se_binding_root *root =
+		bpf_map_lookup_elem(&se_binding_roots, &a->slot);
+	if (root)
+		__sync_fetch_and_add(&root->root_mismatches, 1);
+}
 #define SE_PF_ROOTED(anchor) real_owner_rooted(anchor)
 #define SE_PF_INIT(task, anchor) real_owner_binding_init(task, anchor)
+#define SE_PF_ROOT_MISS(anchor) real_owner_root_miss(anchor)
 #else
 /* No adoption (no anchor) outside the product publisher: these test objects
  * keep the exec'ing task's own root; every product object carries the
@@ -6537,6 +6555,7 @@ real_owner_prepare_image(struct se_ol_payload_handle *owner,
 		.root_dev = root->root_dev,
 		.mntns = root->mntns,
 		.init_tgid = root->init_tgid,
+		.slot = auth.slot,
 	};
 	asm volatile("" ::: "memory");
 	anchor->known = root->scope == receipt->scope && anchor->root_ino &&

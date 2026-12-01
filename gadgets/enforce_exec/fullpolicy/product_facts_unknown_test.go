@@ -75,3 +75,46 @@ func TestProductFactUnknownEncodingsFailClosed(t *testing.T) {
 		}
 	}
 }
+
+// TestCEvaluatorUncertainDenyParity (verdict event uncertain_deny): the Go
+// oracle's Decision.UncertainDeny equals the C evaluator's
+// FE_AUDIT_GLOBAL_SUPPRESS bit (audit_unknown bit 31, which the shared
+// verdict event reports as uncertain_deny) for an Audit rule on an UNKNOWN
+// target path: a deny rule is 1; an allow rule with an allow fallback is 0;
+// an allow rule with a deny fallback (the uncertain fallback) is 1.
+func TestCEvaluatorUncertainDenyParity(t *testing.T) {
+	runner := buildEvaluatorRunner(t)
+	for _, tc := range []struct {
+		name     string
+		action   Action
+		fallback Action
+		want     bool
+	}{
+		{"audit deny rule, unknown target", Deny, Allow, true},
+		{"audit allow rule, unknown target, allow fallback", Allow, Allow, false},
+		{"audit allow rule, unknown target, deny fallback", Allow, Deny, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uid := uint32(0)
+			policies := []Policy{{ID: "p", Revision: "1", Mode: Audit, RootRole: "root", Default: tc.fallback,
+				Rules: []Rule{{Name: "r", Action: tc.action, Target: Target{Path: []string{"/w/fake/bin/allowed"}}}}}}
+			facts := Facts{ActorPath: "/bin/sh", TargetPath: "", EffectiveUID: &uid, Roles: map[string]string{"p": "root"}}
+			oracle, err := Compile(policies)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := oracle.Evaluate(facts)
+			if err != nil || d.Block || !d.AuditUnknown["p"] || d.UncertainDeny != tc.want {
+				t.Fatalf("Go oracle %+v %v, want UncertainDeny %v", d, err, tc.want)
+			}
+			kp, err := CompileKernel(policies, 1, "app")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := runCEvaluator(t, runner, kp, evaluatorFactBytes(t, kp, policies, facts))
+			if c := got[16]&(1<<31) != 0; c != tc.want {
+				t.Fatalf("C audit_unknown %#x: global suppress %v, want %v", got[16], c, tc.want)
+			}
+		})
+	}
+}

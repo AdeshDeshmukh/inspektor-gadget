@@ -64,9 +64,9 @@ static struct shared_verdict_event fill(const struct fe_facts *f,
 	struct shared_verdict_event e;
 	memset(&e, 0x5a, sizeof(e));
 	assert(se_verdict_event_fill(&e, f, d, &m) == want);
-	const unsigned char *raw = (const unsigned char *)&e;
-	for (size_t i = 356; i < 360; i++)
-		assert(raw[i] == 0); /* padding before task_cookie */
+	/* The former padding before task_cookie is uncertain_deny: written
+	 * (never the 0x5a garbage), 0 or 1. */
+	assert(e.uncertain_deny <= 1);
 	assert(sizeof(e) == 376);
 	assert(e.load_epoch == SE_VERDICT_LOAD_EPOCH_INIT &&
 	       e.load_epoch == se_verdict_load_epoch);
@@ -76,6 +76,10 @@ static struct shared_verdict_event fill(const struct fe_facts *f,
 	       e.task_cookie == m.task_cookie && e.pass == m.pass);
 	assert(e.error <= FE_ROLE_CONFLICT && e.deny <= 1 &&
 	       (e.mode == 1 || e.mode == 2) && e.uncertain <= 1);
+	/* uncertain_deny only on an uncertain decision without an error. */
+	assert(e.uncertain_deny <= 1 &&
+	       (!e.uncertain_deny ||
+		(m.kind == SE_VERDICT_DECISION && e.uncertain && !e.error)));
 	/* The event reports the LSM verdict, never another one. */
 	if (m.kind == SE_VERDICT_DECISION && d) {
 		int error = d->error != FE_OK && d->error != FE_AUDIT_UNKNOWN;
@@ -143,7 +147,28 @@ int main(void)
 	d = decision(0, 1, FE_OK);
 	d.audit_unknown = FE_AUDIT_UNCERTAIN_FALLBACK;
 	e = fill(&facts, &d, meta(1, SE_VERDICT_DECISION), 0);
-	assert(!e.deny && !e.error && e.uncertain);
+	assert(!e.deny && !e.error && e.uncertain && !e.uncertain_deny);
+	/* uncertain_deny: the evaluator's FE_AUDIT_GLOBAL_SUPPRESS (an Audit
+	 * deny rule UNKNOWN, or the uncertain fallback), and only that. */
+	d = decision(0, 1, FE_AUDIT_UNKNOWN);
+	d.audit_unknown = 1U | FE_AUDIT_GLOBAL_SUPPRESS;
+	e = fill(&facts, &d, meta(1, SE_VERDICT_DECISION), 0);
+	assert(!e.deny && !e.error && e.uncertain && e.uncertain_deny == 1);
+	d = decision(0, 1, FE_AUDIT_UNKNOWN);
+	d.audit_unknown = 1U; /* an Audit allow rule UNKNOWN */
+	e = fill(&facts, &d, meta(1, SE_VERDICT_DECISION), 0);
+	assert(e.uncertain && !e.uncertain_deny);
+	d = decision(1, 1, FE_OK);
+	d.audit_unknown = FE_AUDIT_UNCERTAIN_FALLBACK | FE_AUDIT_GLOBAL_SUPPRESS;
+	e = fill(&facts, &d, meta(1, SE_VERDICT_DECISION), 0);
+	assert(e.deny && e.uncertain && e.uncertain_deny == 1);
+	/* Never on the fail-closed class or a fault. */
+	d = decision(0, 1, FE_UNKNOWN);
+	d.audit_unknown = FE_AUDIT_GLOBAL_SUPPRESS;
+	e = fill(&facts, &d, meta(2, SE_VERDICT_DECISION), 0);
+	assert(e.error == FE_UNKNOWN && !e.uncertain_deny);
+	e = fill(0, 0, meta(1, SE_VERDICT_FAULT), 0);
+	assert(!e.uncertain_deny);
 
 	/* Strict UNKNOWN / role conflict: the class verdict, the error kept. */
 	d = decision(0, 1, FE_UNKNOWN);

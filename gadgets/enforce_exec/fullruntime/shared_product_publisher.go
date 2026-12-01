@@ -40,14 +40,16 @@ const sharedProductStuckAfter = 30 * time.Second
 // Adoption refusal reasons (design sections 13.6, 13.9). Each is a counted,
 // reported fail-closed container start refusal.
 const (
-	AdoptionRefusedIdentity    = "AdoptionIdentity"     // pass 1: tgid/leader/mntns/cgroup/quota
-	AdoptionRefusedTask        = "AdoptionTaskRefused"  // adopt_task refused a present task
-	AdoptionThreadExited       = "AdoptionThreadExited" // finish: iterated != adopted or exiting
-	AdoptionCloneRefused       = "AdoptionCloneRefused" // finish: a fork/clone was refused while adopting
-	AdoptionRefusedFinish      = "AdoptionFinishRefused"
-	AdoptionRefusedAuth        = "AdoptionAuthentication"
-	AdoptionRefusedDeadline    = "AdoptionDeadline"
-	AdoptionRefusedQuarantined = "AdoptionQuarantineIncomplete"
+	AdoptionRefusedIdentity      = "AdoptionIdentity"             // pass 1: tgid/leader/mntns/cgroup/quota
+	AdoptionRefusedTask          = "AdoptionTaskRefused"          // adopt_task refused a present task
+	AdoptionThreadExited         = "AdoptionThreadExited"         // finish: iterated != adopted or exiting
+	AdoptionCloneRefused         = "AdoptionCloneRefused"         // finish: a fork/clone was refused while adopting
+	AdoptionRootRefused          = "AdoptionRootNotNamespaceRoot" // finish: the init's fs root is not its mount namespace root (a chroot), or unprovable
+	AdoptionUserNamespaceNotHost = "AdoptionUserNamespaceNotHost" // finish: the init is not in the initial user namespace (refuses hostUsers: false), or unprovable
+	AdoptionRefusedFinish        = "AdoptionFinishRefused"
+	AdoptionRefusedAuth          = "AdoptionAuthentication"
+	AdoptionRefusedDeadline      = "AdoptionDeadline"
+	AdoptionRefusedQuarantined   = "AdoptionQuarantineIncomplete"
 )
 
 // AdoptionReleaseStuck is the Degraded report of a refused adoption whose
@@ -116,6 +118,12 @@ type sharedFinishDetail struct {
 	// Bad counts the iterated tasks finish refused (exiting, not adopted,
 	// or another TASK); ExitingCount those of them already exiting.
 	Bad, ExitingCount uint64
+	// Unrooted: finish refused the init's root (1 not its mount
+	// namespace's root, 2 unprovable); 0 otherwise.
+	Unrooted uint32
+	// UserNS: finish refused the init's user namespace (1 not the initial
+	// user namespace, 2 unprovable); 0 otherwise.
+	UserNS uint32
 }
 
 // sharedProductCommander issues the typed product commands on the node's
@@ -315,6 +323,10 @@ func (p *productRoutePublisher) adopt(ctx context.Context, slot uint32, cgroup u
 	code, detail, err := p.cmd.finish(ctx, slot, cgroup)
 	if err == nil && code == sharedProductRefused {
 		switch {
+		case detail.Unrooted != 0:
+			return AdoptionRootRefused, fmt.Errorf("init %d fs root is not its mount namespace root (code %d)", init.TGID, detail.Unrooted)
+		case detail.UserNS != 0:
+			return AdoptionUserNamespaceNotHost, fmt.Errorf("init %d is not in the initial user namespace (code %d)", init.TGID, detail.UserNS)
 		case detail.AdoptingFaults > 0:
 			return AdoptionCloneRefused, fmt.Errorf("%d fork/exec attempts refused while adopting", detail.AdoptingFaults)
 		// A thread that exited mid-adoption: every refused task is an

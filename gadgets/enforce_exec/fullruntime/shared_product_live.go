@@ -28,6 +28,8 @@ var (
 	_ sharedRouteRecycler    = (*sharedLiveProductPublisher)(nil)
 	_ sharedAdoptionReporter = (*sharedLiveProductPublisher)(nil)
 	_ sharedImageReporter    = (*sharedLiveProductPublisher)(nil)
+
+	_ sharedRootMismatchReporter = (*sharedLiveProductPublisher)(nil)
 )
 
 func (p *sharedLiveProductPublisher) Close() error {
@@ -83,7 +85,7 @@ func (n *NodeEnforcer) borrowSharedProductPublisher(gc operators.GadgetContext, 
 		programs[name] = program
 	}
 	maps := map[string]*ebpf.Map{}
-	for _, name := range []string{"se_admin", "se_configuration", "se_routes", "se_objects", "opaque_real_adopt_state", "se_bindings", sharedImageBindingsMap} {
+	for _, name := range []string{"se_admin", "se_configuration", "se_routes", "se_objects", "opaque_real_adopt_state", "se_bindings", sharedImageBindingsMap, sharedBindingRootsMap} {
 		value, _ := gc.GetVar(operators.MapPrefix + name)
 		m, _ := value.(*ebpf.Map)
 		if m == nil {
@@ -99,7 +101,20 @@ func (n *NodeEnforcer) borrowSharedProductPublisher(gc operators.GadgetContext, 
 	if err := n.withImageIndex(p, maps[sharedImageBindingsMap]); err != nil {
 		return nil, errors.Join(err, p.Close())
 	}
-	return p.withBindings(maps["se_bindings"]), nil
+	return p.withBindings(maps["se_bindings"]).withRoots(maps[sharedBindingRootsMap]), nil
+}
+
+// sharedBindingRootsMap is the binding root anchors (struct se_binding_root,
+// RDONLY): the binding status reads each slot's root mismatch count.
+const sharedBindingRootsMap = "se_binding_roots"
+
+// withRoots gives the commander the root anchors, for the binding status's
+// root mismatch count. Never nil.
+func (p *sharedLiveProductPublisher) withRoots(roots sharedBytesMap) *sharedLiveProductPublisher {
+	if cmd, ok := p.cmd.(*productCommander); ok {
+		cmd.roots = roots
+	}
+	return p
 }
 
 // withImageIndex gives the commander the G020 image index over the
