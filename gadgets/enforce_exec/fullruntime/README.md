@@ -364,10 +364,10 @@ image runs on every kernel the product gate admits.
 
 | Profile | Image (local reference) | Manifest digest | Index digest |
 |---|---|---|---|
-| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:06c56279ce54823742822bd130a08a85eb72197896776e31ab987493808dc51c` | `sha256:02454838ec78577649f5ca1cf805899248cf4e55c5abbd85262e92e713efa90c` |
-| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:8e17622dbcab5022a5949890bb786cb7c40c2056673a78fd6cc710badb01859a` | `sha256:143c5dc29c147eb42c54d36bc96adfb16383d8edd1d9997475e653acba5a5f52` |
-| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:d0cc2e0e1d7d5f4d8ef33a4ff825c8e4a775ea7e15c756b6b34cfe3208e9ef21` | `sha256:0a53a60dd5cd1b7857b93a069a58bfc4b4a767b5a283cbf395f8cfa2373ce8b6` |
-| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:42c478e949a4631b4ddbf06b0926f08ac1ca22f4439d0a2496112f9c99304cbf` | `sha256:f91abd628f8626f1bdfbd56f3c5316af795755afab78761f4877f93fc9d44c65` |
+| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:738c937a40f1a2d0f683af8cae045bac49ce421e946f3d5733932c50ffa8ce08` | `sha256:c8e8cf3a92ab4c11c4cbf535fb51a26ee27512a1beb35e5a689575171b899fa1` |
+| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:4dcaa8c05cf7fd32c0d1f0f2cc2ab7df16344be9672592fcdf0f7731df197f8e` | `sha256:8d0568b7852c749832881fa5cf56eb84f3484394e11649f87f57582a551eb727` |
+| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:40a6aa7fd3edb325db3d37c06b50281a7415af01d60b897bbef907b521fb1876` | `sha256:aa1d0c427c291a2328d7344a83b7f62feac08c6f3218523d4f7c2fbac53ef22d` |
+| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:e3310a86c69a75adcfba9da47f6bf1179108a7e40e8b504420ef825a3395c7c6` | `sha256:982c54d0a35f4715c6fef42f3b614173723c9ee2ac9d9c8838f45c92c87ddfc5` |
 
 The reference (tag) is not part of either digest.
 
