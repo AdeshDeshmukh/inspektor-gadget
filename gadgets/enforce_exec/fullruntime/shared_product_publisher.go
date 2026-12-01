@@ -50,6 +50,20 @@ const (
 	AdoptionRefusedQuarantined = "AdoptionQuarantineIncomplete"
 )
 
+// AdoptionReleaseStuck is the Degraded report of a refused adoption whose
+// release (withdraw, then recycle) has not completed
+// sharedReleaseStuckAttempts retries after the refusal (contended,
+// unclean or a command error, all retried), or ended on another code (not
+// retried): the slot stays occupied (fail-closed, never reused)
+// and the report names the step, its last code and error (IG #51). Counted
+// once per release.
+const AdoptionReleaseStuck = "AdoptionReleaseStuck"
+
+// sharedReleaseStuckAttempts bounds the silent retries of a release step
+// (one per second) before it is reported AdoptionReleaseStuck; the release
+// keeps retrying after that.
+const sharedReleaseStuckAttempts = 30
+
 // AdoptionStuck is the Degraded report of a quarantined Strict slot whose
 // cgroup has not emptied sharedProductStuckAfter after the refusal (counted
 // once per slot).
@@ -144,6 +158,14 @@ type SharedAdoptionStatus struct {
 	// marked, entries found but not marked (incomplete), and entries whose
 	// TASK was already gone (nothing left to mark; not incomplete).
 	Marked, Missed, Gone uint32
+	// ReleaseStuck (AdoptionReleaseStuck): the release did not complete;
+	// ReleaseStep ("withdraw" or "recycle"), ReleaseCode and ReleaseErr are
+	// its last result, ReleaseAttempts the attempts of that step so far.
+	ReleaseStuck    bool
+	ReleaseStep     string
+	ReleaseCode     uint32
+	ReleaseErr      string
+	ReleaseAttempts int
 }
 
 // sharedQuarantineResult is one quarantine run's outcome. Complete is false
@@ -412,29 +434,60 @@ func (p *productRoutePublisher) release(ctx context.Context, slot uint32, cgroup
 	owned := p.status[slot] // the report this poller releases
 	p.mu.Unlock()
 	migrated := false // one MigratedAfterRelease report per release
+	// stuck reports the step's last result on the slot's own report
+	// (AdoptionReleaseStuck, counted once per release): never silent.
+	// Once reported, every later failure refreshes it, also one of the
+	// next step below its own threshold, so the report never names a step
+	// the release already passed.
+	reported := false
+	stuck := func(name string, attempts int, code uint32, err error) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if owned == nil || p.status[slot] != owned {
+			return
+		}
+		reported = true
+		if !owned.ReleaseStuck {
+			p.counts[AdoptionReleaseStuck]++
+		}
+		owned.ReleaseStuck, owned.ReleaseStep, owned.ReleaseCode, owned.ReleaseAttempts = true, name, code, attempts
+		owned.ReleaseErr = ""
+		if err != nil {
+			owned.ReleaseErr = err.Error()
+		}
+	}
 	for k, step := range []func() (uint32, error){
 		func() (uint32, error) { return p.cmd.withdraw(ctx, slot, cgroup) },
 		func() (uint32, error) { return p.cmd.recycle(ctx, slot) },
 	} {
+		name := [...]string{"withdraw", "recycle"}[k]
 		if k == 1 {
 			var live bool
 			if migrated, live = p.watchMigratedAfterRelease(slot, owned); !live {
 				return // node teardown: the collection is destroyed latched
 			}
 		}
-		for {
+		for attempts := 1; ; attempts++ {
 			if k == 1 && !migrated {
 				// The check before every recycle attempt.
 				migrated = p.checkMigratedAfterRelease(slot, owned)
 			}
 			code, err := step()
 			// Retry while contended; recycle UNCLEAN (6) keeps the slot
-			// occupied and retries too, it is never reused on 6.
-			if err != nil || (code != sharedProductOK && code != sharedProductRetry && code != sharedProductRecycleUnclean) {
+			// occupied and retries too, it is never reused on 6. A command
+			// error (the admin thread, a lost reply) is retried as well: it
+			// says nothing about the slot, and giving up would strand it.
+			// Only another code is terminal.
+			if err == nil && code != sharedProductOK && code != sharedProductRetry && code != sharedProductRecycleUnclean {
+				// Terminal: the slot stays occupied (fail-closed); reported.
+				stuck(name, attempts, code, nil)
 				return
 			}
-			if code == sharedProductOK {
+			if err == nil && code == sharedProductOK {
 				break
+			}
+			if reported || attempts >= sharedReleaseStuckAttempts {
+				stuck(name, attempts, code, err)
 			}
 			if p.sleep(p.pollCtx, time.Second) != nil {
 				return
@@ -499,6 +552,9 @@ func (p *productRoutePublisher) checkMigratedAfterRelease(slot uint32, owned *Sh
 	defer p.mu.Unlock()
 	st := *owned
 	st.Reason, st.Stuck = MigratedAfterRelease, false
+	// The residual is about the task, not this release: it outlives the
+	// recycle, so it never carries the release's (possibly stuck) state.
+	st.ReleaseStuck, st.ReleaseStep, st.ReleaseCode, st.ReleaseErr, st.ReleaseAttempts = false, "", 0, "", 0
 	p.migrated = append(p.migrated, st)
 	p.counts[MigratedAfterRelease]++
 	return true
