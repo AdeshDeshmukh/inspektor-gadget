@@ -1658,7 +1658,9 @@ func (h sharedLiveHealth) checks() (notReady, degraded []error) {
 }
 
 // reserveLiveRoute gives a bound account one route slot of the node
-// collection. The account keeps it until node destruction, like its pins.
+// collection. The slot is freed when the route is recycled, when a refused
+// adoption is released, when an unpublished binding is removed, or at node
+// destruction.
 func (n *NodeEnforcer) reserveLiveRoute(a *sharedPhysicalScope) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

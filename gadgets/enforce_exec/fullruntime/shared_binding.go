@@ -255,9 +255,9 @@ func (n *NodeEnforcer) bindPhysicalScope(ctx context.Context, c SharedBindingCon
 	account := n.scopes[c.CgroupID]
 	fresh := account == nil
 	if fresh {
-		if uint64(len(n.scopes)) >= n.config.Profile.Bindings {
+		if retained := len(n.scopes); uint64(retained) >= n.config.Profile.Bindings {
 			n.mu.Unlock()
-			return nil, fmt.Errorf("shared binding unavailable: %d physical scopes retained (profile allows %d bindings): %w", len(n.scopes), n.config.Profile.Bindings, ErrSharedBindingCapacity)
+			return nil, fmt.Errorf("shared binding unavailable: %d physical scopes retained (profile allows %d bindings): %w", retained, n.config.Profile.Bindings, ErrSharedBindingCapacity)
 		}
 		if n.nextPreparedID >= math.MaxUint64-1 {
 			n.mu.Unlock()
@@ -342,6 +342,12 @@ func (n *NodeEnforcer) bindPhysicalScope(ctx context.Context, c SharedBindingCon
 	if err != nil {
 		cleanup := s.Remove(context.WithoutCancel(ctx), 0)
 		if cleanup != nil {
+			s.mu.Lock()
+			removed := s.removed
+			s.mu.Unlock()
+			if removed {
+				return nil, errors.Join(err, cleanup)
+			}
 			return s, errors.Join(err, cleanup)
 		}
 		// A never-installed account has no kernel/history authority to preserve.
@@ -401,15 +407,50 @@ func (s *BindingSession) removePhysicalSession(ctx context.Context, generation u
 		}
 		s.pending = nil
 	}
+	a := s.account
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A live binding removed before it ever registered, published, withdrew or
+	// hit a faulted/unconfirmed route outcome never charged any kernel route,
+	// task, work or snapshot account. Free its reserved route slot, pins and
+	// scope entry now so pre-publish refusals cannot exhaust binding capacity
+	// (IG #54). Non-live nodes keep their retained physical accounts until
+	// releasePhysicalScopes.
+	freeUnpublished := !released && !route.published && !route.withdrawPending && route.fault == nil &&
+		!a.withdrawn && !a.retired && a.registration.Sequence == 0 && !a.native.attempted
 	s.node.mu.Lock()
 	if s.node.bindings[s.cgroup] != s {
 		s.node.mu.Unlock()
 		return fmt.Errorf("binding ownership mismatch")
 	}
+	freeUnpublished = freeUnpublished && s.node.host != nil && s.node.host.live != nil
+	if !freeUnpublished {
+		delete(s.node.bindings, s.cgroup)
+		s.removed = true
+		s.node.mu.Unlock()
+		return nil
+	}
+	// Clear scopeSlots under n.mu before closing a.pins to preserve
+	// slotThreads's invariant. Keep n.bindings[s.cgroup] until after
+	// a.pins.Close() so a concurrent Bind for the same cgroup cannot attach
+	// to a before n.scopes[s.cgroup] is removed.
+	if a.native.reserved && int(a.native.slot) < len(s.node.host.scopeSlots) && s.node.host.scopeSlots[a.native.slot] == a {
+		s.node.host.scopeSlots[a.native.slot] = nil
+		a.native.reserved = false
+	}
+	s.node.mu.Unlock()
+	pinErr := a.pins.Close()
+	if pinErr == nil {
+		a.pins = nil
+	}
+	s.node.mu.Lock()
+	if pinErr == nil && s.node.scopes[s.cgroup] == a {
+		delete(s.node.scopes, s.cgroup)
+	}
 	delete(s.node.bindings, s.cgroup)
 	s.removed = true
 	s.node.mu.Unlock()
-	return nil
+	return pinErr
 }
 
 // Called only after joined collection teardown. Logical Remove alone cannot
