@@ -77,6 +77,13 @@ a retired enrolled graph with `ErrRetired`, before it reports the node as
 protected or retries. `Open` and `Register` use the legacy `fence-v3` graph
 and do not check the enrolled graph.
 
+Only the owner path ships: node-agent calls `RetireDesignatedByOwner` and
+supplies the authorization recheck. The helper path (`RunEnrolledPreDelete`)
+binds the enrollment's release revision (`internal/fenceretire/intent_linux.go`),
+so it refuses after any `helm upgrade`, and the successor-selector publisher
+(the `fence_selector_publisher` tag) is not linked into node-agent. Neither
+is a supported uninstall path.
+
 ## Emergency removal (break-glass)
 
 This is a manual action on one node. It is not an API. Nothing in this
