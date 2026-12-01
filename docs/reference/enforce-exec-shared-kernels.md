@@ -86,9 +86,10 @@ limits" and "Host contract"):
   unprotected (NotReady). A refused binding gives its slot back once its
   route is released (Audit at once, Strict when its cgroup is empty), also
   before the host removes it;
-- withdrawal (including `Remove`) is terminal for that cgroup on the node,
-  and the Audit/Strict mode cannot change on a running container: both need
-  a new container;
+- withdrawal (including `Remove` of a published binding) is terminal for that
+  cgroup on the node, and the Audit/Strict mode cannot change on a running
+  container: both need a new container. Removing a binding before its first
+  publication frees its route slot immediately without withdrawing the cgroup;
 - Strict needs the agent in the host pid and time namespaces;
 - a mount over a path inside the container's root after adoption is not
   prevented (accepted residual; it needs `CAP_SYS_ADMIN` in the container).

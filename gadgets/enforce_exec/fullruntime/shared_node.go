@@ -626,10 +626,13 @@ func startSharedNode(ctx context.Context, config SharedNodeConfig, start func(co
 
 // Bind prepares trusted physical inputs only. Kernel root authorization and
 // publication are separate unavailable operations; this cannot report Ready.
-// A cgroup's physical account (pins, route slot and last route publication)
-// is retained until node destruction: binding the same cgroup again after
-// Remove inherits that account's route slot and route state, including a
-// WithdrawPending last-good route; Inspect reports it as the new session's.
+// On a live node, Remove before any publication, registration, withdrawal or
+// faulted route outcome frees the binding's route slot, pins and scope entry
+// without marking the cgroup withdrawn. Otherwise a cgroup's physical account
+// (pins, route slot and last route publication) is retained until recycle or
+// node destruction: binding the same cgroup again after Remove inherits that
+// account's route slot and route state, including a WithdrawPending last-good
+// route; Inspect reports it as the new session's.
 func (n *NodeEnforcer) Bind(ctx context.Context, c SharedBindingConfig) (*BindingSession, error) {
 	return n.bindPhysicalScope(ctx, c)
 }
@@ -767,8 +770,11 @@ func checkPublishedRoute(last sharedLiveRoute, state SharedRouteState, cgroup ui
 	return nil
 }
 
-// Remove retires the logical session, not its retained physical history account.
-// Nonzero generations still require the unavailable authenticated withdrawal.
+// Remove retires the logical session, and on a live node frees the route
+// slot, pins and scope entry when the binding was removed before its first
+// publication (without marking the cgroup withdrawn). Otherwise the physical
+// account stays retained until recycle or node destruction, and nonzero
+// generations still require withdrawal.
 func (s *BindingSession) Remove(ctx context.Context, expectedGeneration uint64) error {
 	return s.removePhysicalSession(ctx, expectedGeneration)
 }

@@ -504,7 +504,8 @@ product object, new pins and a new qualification.
   at most two enforced containers per node. A third `Bind` is refused with
   `ErrSharedBindingCapacity`. A removed binding still counts until its route
   is recycled (its TASK credits returned), so a slot can be busy for a short
-  time after `Remove`.
+  time after `Remove`. A binding removed before its first publication frees its
+  route slot immediately without withdrawing the cgroup.
 - **TASK and WORK per binding**: `g19pkg64` 64 / 8, `g19pkg128` 128 / 32,
   `g19pkg256` 256 / 32, `g19pkg512` 512 / 16. node-agent uses
   `g19pkg128`. WORK bounds concurrent evaluations: 32 WORK give a burst of
@@ -1327,6 +1328,8 @@ node's two slots for the container's whole life.
 
 A normal `Remove` withdraws the route, then recycles it in the background,
 retrying while TASK credits are still held, and frees the slot for reuse.
+A binding removed before its first publication frees its route slot immediately
+without withdrawing the cgroup.
 A refused recycle keeps the slot reserved and is a sticky node fault.
 
 Strict publication is refused unless the agent runs in the initial pid and
