@@ -32,6 +32,10 @@ type RetirementReceipt struct {
 // RetireDesignatedByOwner retires the independently enrolled graph for an
 // authorized uninstall request. recheck runs under the graph lock immediately
 // before the write; any error refuses. Errors never attest retirement.
+//
+// It checks only the local enrollment: that the graph is the one this node's
+// startup enrollment names. It does not authorize the uninstall itself; that
+// authorization is entirely the caller's recheck.
 func RetireDesignatedByOwner(ctx context.Context, recheck func(context.Context) error) (RetirementReceipt, error) {
 	object, err := Object()
 	if err != nil {
