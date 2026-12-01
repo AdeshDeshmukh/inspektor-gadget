@@ -552,6 +552,9 @@ func (p *productRoutePublisher) checkMigratedAfterRelease(slot uint32, owned *Sh
 	defer p.mu.Unlock()
 	st := *owned
 	st.Reason, st.Stuck = MigratedAfterRelease, false
+	// The residual is about the task, not this release: it outlives the
+	// recycle, so it never carries the release's (possibly stuck) state.
+	st.ReleaseStuck, st.ReleaseStep, st.ReleaseCode, st.ReleaseErr, st.ReleaseAttempts = false, "", 0, "", 0
 	p.migrated = append(p.migrated, st)
 	p.counts[MigratedAfterRelease]++
 	return true
