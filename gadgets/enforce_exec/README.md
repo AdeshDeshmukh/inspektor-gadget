@@ -111,7 +111,7 @@ allow/deny default, and audit/enforce/off mode. Denies override matching allows.
 Rule modes may inherit the policy mode or override it with audit/enforce. A matching
 enforced deny wins over audited denies and allows, independent of rule order.
 With one policy, the default applies only when no rule matches; off policies cannot
-contain overrides. With several policies, only an enforced rule changes another policy's enforced
+contain overrides. With several policies, only an enforced allow lifts another policy's enforced
 default deny. Each policy without a matching rule still applies its default deny
 when no enforced rule matched: an audit deny or an audit allow in one policy never
 turns off another policy's enforced default deny, it only reports. An enforced allow

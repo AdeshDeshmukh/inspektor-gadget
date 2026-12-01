@@ -335,6 +335,10 @@ func runEvaluatorParity(t *testing.T, run func(*testing.T, *KernelProgram, evalu
 	multi("enforced-allow-lifts-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Enforce, Rules: []Rule{rule}}})
 	multi("enforced-rule-in-audit-policy-lifts-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "grant", Action: Allow, Mode: Enforce}}}})
 	multi("audit-allow-lifts-foreign-audit-default", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{rule}}})
+	// An audit allow that writes a role loses it when a foreign enforced
+	// default deny decides the exec.
+	multi("audit-allow-role-cleared-by-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "grant", Action: Allow, Target: Target{SetRole: "one"}}}}})
+	multi("own-audit-allow-replaces-own-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny, Rules: []Rule{{Name: "grant", Action: Allow, Mode: Audit}}}, {ID: "q", Revision: "r", Mode: Audit, Default: Allow}})
 	multi("audit-allow-keeps-only-enforced-defaults", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{rule}}, {ID: "s", Revision: "r", Mode: Enforce, Default: Deny}})
 	multi("audit-deny-own-default-replaced", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny, Rules: []Rule{{Name: "flag", Action: Deny, Mode: Audit}}}, {ID: "q", Revision: "r", Mode: Audit, Default: Deny}})
 	eight := make([]Policy, 8)
@@ -571,6 +575,8 @@ func runEvaluatorParity(t *testing.T, run func(*testing.T, *KernelProgram, evalu
 		"audit-allow-lifts-foreign-audit-default":             {0, 1},
 		"audit-allow-keeps-only-enforced-defaults":            {1, 2},
 		"audit-allow-keeps-highest-policy-default":            {1, 2},
+		"audit-allow-role-cleared-by-foreign-default":         {1, 2},
+		"own-audit-allow-replaces-own-default":                {0, 1},
 		"audit-deny-own-default-replaced":                     {1, 1},
 		"audit-deny-keeps-highest-policy-default":             {1, 2},
 		"enforced-deny-with-foreign-audit-default":            {1, 2},
