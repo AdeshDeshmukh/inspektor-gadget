@@ -6,6 +6,7 @@
 package fenceretire
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -71,11 +72,60 @@ func (r NodeRecords) WriteOutcome(boot string, raw []byte) error {
 
 // WriteReclaim records the evidence of a graph about to be reclaimed
 // (its identity and counters), exclusively, before anything is removed.
+// Existing evidence with the same bytes is accepted, so a reclaim interrupted
+// after this write can be resumed: a retired or never-registered graph counts
+// nothing, so its evidence reads back the same.
 func (r NodeRecords) WriteReclaim(boot string, birth [32]byte, raw []byte) error {
 	if !canonicalBootID(boot) || birth == ([32]byte{}) {
 		return errNode
 	}
-	return r.publish(nodeReclaimName(boot, birth), raw, false)
+	name := nodeReclaimName(boot, birth)
+	err := r.publish(name, raw, false)
+	if !errors.Is(err, unix.EEXIST) {
+		return err
+	}
+	same, readErr := r.sameFile(name, raw)
+	if readErr != nil || !same {
+		return errors.Join(err, readErr)
+	}
+	return nil
+}
+
+// sameFile reports whether the trusted file name holds exactly raw.
+func (r NodeRecords) sameFile(name string, raw []byte) (bool, error) {
+	dir, err := r.openDir(false)
+	if err != nil {
+		return false, err
+	}
+	defer unix.Close(dir)
+	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return false, err
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil || !r.trusted(st, unix.S_IFREG) {
+		return false, fmt.Errorf("%w: untrusted node record %q", errEnrollment, name)
+	}
+	if st.Size != int64(len(raw)) {
+		return false, nil
+	}
+	got := make([]byte, len(raw)+1)
+	n := 0
+	for n < len(got) {
+		count, err := unix.Read(fd, got[n:])
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if count == 0 {
+			break
+		}
+		n += count
+	}
+	return bytes.Equal(got[:n], raw), nil
 }
 
 // publish writes a private temporary file and renames it into place, so a

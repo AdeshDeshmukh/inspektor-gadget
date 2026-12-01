@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestNodeRecordWriterPublishesExclusivePrivateRecords(t *testing.T) {
@@ -60,8 +62,15 @@ func TestNodeRecordWriterPublishesExclusivePrivateRecords(t *testing.T) {
 	if err := records.WriteReclaim(testNodeBoot, want.Birth, []byte(`{"kind":"retired"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := records.WriteReclaim(testNodeBoot, want.Birth, []byte(`{"kind":"retired"}`)); err == nil {
-		t.Fatal("reclaim evidence replaced")
+	// A resumed reclaim writes the same evidence again: accepted, unchanged.
+	if err := records.WriteReclaim(testNodeBoot, want.Birth, []byte(`{"kind":"retired"}`)); err != nil {
+		t.Fatalf("identical reclaim evidence refused on resume: %v", err)
+	}
+	if err := records.WriteReclaim(testNodeBoot, want.Birth, []byte(`{"kind":"never-registered"}`)); !errors.Is(err, unix.EEXIST) {
+		t.Fatalf("different reclaim evidence = %v, want EEXIST", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, nodeReclaimName(testNodeBoot, want.Birth))); err != nil || string(got) != `{"kind":"retired"}` {
+		t.Fatalf("reclaim evidence replaced: %s, %v", got, err)
 	}
 
 	if err := records.RemoveEnrollment(testNodeBoot); err != nil {

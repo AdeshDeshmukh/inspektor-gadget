@@ -49,6 +49,7 @@ const (
 	ReasonRecordUntrusted  NodeProvisionReason = "record-untrusted"
 	ReasonGraphLocked      NodeProvisionReason = "graph-locked"
 	ReasonGraphParent      NodeProvisionReason = "graph-parent"
+	ReasonBootMismatch     NodeProvisionReason = "boot-mismatch" // object built for another boot
 	ReasonForeignEntry     NodeProvisionReason = "foreign-entry"
 	ReasonPendingSet       NodeProvisionReason = "pending-set"
 	ReasonUnadoptableGraph NodeProvisionReason = "unadoptable-graph"
@@ -66,9 +67,12 @@ const (
 type NodeProvisionRequest struct {
 	Node, Namespace, Release string
 	// ReclaimRetired allows removing a retired tombstone of this object and
-	// boot before creating a fresh graph. The caller must know that no
-	// uninstall of its release is in progress: a fresh graph adopted by an
-	// agent that is then deleted is armed with no owner.
+	// boot before creating a fresh graph. A fresh graph adopted by an agent
+	// that is then deleted is armed with no owner, so the caller passes it
+	// only when no FenceRetirement request exists for its namespace and
+	// release (API unreachable: not passed), its own DaemonSet has no
+	// deletionTimestamp, and its retirement consumer retires any adopted
+	// graph whenever a request for its release exists. See the README.
 	ReclaimRetired bool
 }
 
@@ -274,19 +278,26 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 	if err := ctx.Err(); err != nil {
 		return refuse(ReasonInvalidRequest, err)
 	}
-	// The fleet-wide qualification enrollment owns its nodes' graphs.
-	if managed, err := env.records.FleetManaged(); err != nil || managed {
-		return refuse(ReasonFleetManaged, errors.Join(errors.New("node has the fleet-wide enrollment directory"), err))
+	// The fleet-wide qualification enrollment owns its nodes' graphs. This
+	// early check only keeps the parent from being created on such a node;
+	// the decision below uses what is read under the lock.
+	fleetManaged := func() error {
+		if managed, err := env.records.FleetManaged(); err != nil || managed {
+			return errors.Join(errors.New("node has the fleet-wide enrollment directory"), err)
+		}
+		return nil
 	}
-	record, recorded, err := readNodeRecord(env.records, boot)
-	if err != nil {
-		return refuse(ReasonRecordUntrusted, err)
+	if err := fleetManaged(); err != nil {
+		return refuse(ReasonFleetManaged, err)
 	}
 
 	session, err := env.open(object, boot)
 	if err != nil {
-		if errors.Is(err, unix.EWOULDBLOCK) {
+		switch {
+		case errors.Is(err, unix.EWOULDBLOCK):
 			return refuse(ReasonGraphLocked, err)
+		case errors.Is(err, errNodeBootMismatch):
+			return refuse(ReasonBootMismatch, err)
 		}
 		return refuse(ReasonGraphParent, err)
 	}
@@ -295,6 +306,16 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 			out.Detail = strings.TrimSpace(out.Detail + "; unlock: " + err.Error())
 		}
 	}()
+	// Another provisioner may have created and recorded a graph between the
+	// checks above and the lock: the record and the fleet check are read
+	// only now.
+	if err := fleetManaged(); err != nil {
+		return refuse(ReasonFleetManaged, err)
+	}
+	record, recorded, err := readNodeRecord(env.records, boot)
+	if err != nil {
+		return refuse(ReasonRecordUntrusted, err)
+	}
 	names, err := session.entries()
 	if err != nil {
 		return refuse(ReasonGraphParent, err)

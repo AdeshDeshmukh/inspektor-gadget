@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cilium/ebpf"
@@ -314,5 +315,66 @@ func TestKernelNodeProvisionRefusesUntrustedParent(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Dir(outside)); !os.IsNotExist(err) {
 		t.Fatalf("parent created outside bpffs: %v", err)
+	}
+}
+
+// swapOnReclaim replaces the inspected set's directory just before reclaim.
+type swapOnReclaim struct {
+	nodeGraphSession
+	swap func() error
+}
+
+func (s swapOnReclaim) reclaim(set string) error {
+	if err := s.swap(); err != nil {
+		return err
+	}
+	return s.nodeGraphSession.reclaim(set)
+}
+
+// A missing parent below bpffs is ErrGraphAbsent. A graph swapped for another
+// directory between inspection and reclaim is refused and both are retained.
+func TestKernelNodeProvisionReclaimRefusesSwappedSet(t *testing.T) {
+	k := newKernelProvision(t)
+	if _, _, err := lockExistingEnrolledGraph(k.root, k.object, false); !errors.Is(err, ErrGraphAbsent) {
+		t.Fatalf("missing parent below bpffs = %v, want ErrGraphAbsent", err)
+	}
+	if out := k.provision(t, NodeProvisionRequest{}); out.Outcome != NodeProvisionCreated {
+		t.Fatalf("create = %+v", out)
+	}
+	original := k.receipt(t)
+	k.records.enrollment = nil // record-less and never registered: reclaimable
+
+	moved := filepath.Join(k.parent, "swapped-original")
+	open := k.env.open
+	k.env.open = func(object []byte, boot string) (nodeGraphSession, error) {
+		s, err := open(object, boot)
+		if err != nil {
+			return nil, err
+		}
+		return swapOnReclaim{s, func() error {
+			if err := os.Rename(k.root, moved); err != nil {
+				return err
+			}
+			return os.Mkdir(k.root, 0o700)
+		}}, nil
+	}
+	out := k.provision(t, NodeProvisionRequest{})
+	if out.Outcome != NodeProvisionRefused || out.Reason != ReasonReclaimFailed || !strings.Contains(out.Detail, "changed since inspection") {
+		t.Fatalf("reclaim of a swapped set = %+v", out)
+	}
+	if entries, err := os.ReadDir(k.root); err != nil || len(entries) != 0 {
+		t.Fatalf("swapped-in directory changed: %v %v", entries, err)
+	}
+	if _, err := os.Lstat(filepath.Join(k.parent, enrolledFenceDirectory+"_tmp")); !os.IsNotExist(err) {
+		t.Fatalf("swapped-in directory moved to pending: %v", err)
+	}
+	if err := os.Remove(k.root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(moved, k.root); err != nil {
+		t.Fatal(err)
+	}
+	if k.receipt(t) != original {
+		t.Fatal("inspected graph changed by a refused reclaim")
 	}
 }

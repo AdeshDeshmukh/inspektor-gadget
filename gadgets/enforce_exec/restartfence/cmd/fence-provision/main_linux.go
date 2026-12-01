@@ -36,7 +36,9 @@ func run(args []string, out, diag io.Writer, provision func(context.Context, res
 	flags.StringVar(&req.Namespace, "namespace", "", "release namespace (diagnostics only)")
 	flags.StringVar(&req.Release, "release", "", "release name (diagnostics only)")
 	flags.BoolVar(&req.ReclaimRetired, "reclaim-retired", false,
-		"remove a retired tombstone of this boot before creating a fresh graph; only when no uninstall is in progress")
+		"remove a retired tombstone of this boot before creating a fresh graph. Pass only when no FenceRetirement "+
+			"request exists for this namespace/release (API unreachable: do not pass), this agent's DaemonSet has no "+
+			"deletionTimestamp, and the retirement consumer retires any adopted graph whenever a request for the release exists")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}

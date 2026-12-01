@@ -16,6 +16,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// errNodeBootMismatch: the object's boot is not the running boot.
+var errNodeBootMismatch = errors.New("fence object boot does not match the running boot")
+
 // kernelNodeGraph holds the enrolled graph's parent lock for one provisioning
 // run. Every graph mutation (Register, census, retirement) takes the same
 // lock, so what it inspects cannot change before it acts.
@@ -37,7 +40,7 @@ func openKernelNodeGraph(root string, object []byte, boot string) (nodeGraphSess
 		return nil, err
 	}
 	if input.bootID != boot {
-		return nil, errEnrolledGraphIdentity
+		return nil, fmt.Errorf("%w: object boot %s, running boot %s", errNodeBootMismatch, input.bootID, boot)
 	}
 	parent, err := lockPinRootMode(root, true, enrolledPinProfile, true)
 	if err != nil {
@@ -158,7 +161,8 @@ func (g *kernelNodeGraph) inspectPending() (view nodeGraphView, err error) {
 			return nodeGraphView{}, err
 		}
 		spec := g.input.spec.Maps[m]
-		if info.Type != spec.Type || info.KeySize != spec.KeySize || info.ValueSize != spec.ValueSize || info.MaxEntries != spec.MaxEntries {
+		if info.Type != spec.Type || info.KeySize != spec.KeySize || info.ValueSize != spec.ValueSize ||
+			info.MaxEntries != spec.MaxEntries || info.Flags != spec.Flags {
 			return nodeGraphView{}, fmt.Errorf("pending fence map %q has a foreign shape", m)
 		}
 	}

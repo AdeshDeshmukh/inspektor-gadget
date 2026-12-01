@@ -13,7 +13,10 @@ by this guard and are counted. No timeout releases the fence.
    readiness refusal, not a signal to continue without the fence. The
    designated start (`OpenDesignated`) classifies only three errors as "no
    fence on this node": `ErrGraphAbsent`, `ErrUnsupportedNode` and
-   `ErrRetired`; see its doc comment.
+   `ErrRetired`; see its doc comment. A missing graph parent is
+   `ErrGraphAbsent` only when the deepest existing ancestor is on bpffs: under
+   a `/sys/fs/bpf` that is not bpffs (host bpffs not mounted) the host's graph
+   may exist unseen, so that is a plain error.
 2. Register with a one-use kernel challenge. A new incarnation does not
    un-fence existing workloads. Resolve trusted host pod and container
    cgroup-v2 descriptors; PublishCensus publishes the pod mark and known
@@ -110,14 +113,17 @@ Each run, in this order:
    qualification enrollment (`/etc/kubescape/fence-retirement`) is refused.
 3. Creates the bpffs parent `/sys/fs/bpf/kubescape` if it is missing (only on
    bpffs, 0700, owned by root; an existing parent must already be that) and
-   takes its lock without waiting.
-4. Decides under the lock:
+   takes its lock without waiting. An embedded object built for another boot
+   is refused `boot-mismatch`.
+4. Reads this boot's record and checks the fleet-wide enrollment again under
+   the lock, so a graph another provisioner created and recorded before this
+   run took the lock is seen with its record. Then decides:
 
 | Found | Outcome |
 |---|---|
 | No `fence-*` entry and no record for this boot | Creates the pristine graph (absence checked before and after a record recheck), then writes `enrollment-<boot>.json` (format 3, 0400, never replaced). `created`. |
 | The graph and a record naming it, not retired | `no-op`. A registered, armed or live graph is never changed. |
-| A retired graph (state read back as retired) | Refused `retired`, unless the caller passes `ReclaimRetired`: then the counters and graph identity are written to `reclaimed-<boot>-<birth>.json` first, the record is removed, then the graph, and a fresh graph is created and recorded. |
+| A retired graph (state read back as retired) | Refused `retired`, unless the caller passes `ReclaimRetired`: then the counters and graph identity are written to `reclaimed-<boot>-<birth>.json` first (existing evidence with identical bytes is accepted, so an interrupted reclaim resumes; different bytes are refused), the record is removed, then the graph, and a fresh graph is created and recorded. |
 | A graph without a record that never registered (last issued incarnation 0, no live owner, empty census) | Reclaimed the same way (no record to remove), then created. |
 | A graph without a record that has registered | Refused `graph-without-record`; reboot required. |
 | `fence-v3-enrolled-v1_tmp` (pending set) | Reclaimed only if it holds nothing but this object's pins and its state, owner and census maps prove it never registered (or it is retired and the caller passes `ReclaimRetired`); a link pin without those maps is not provable. Otherwise refused `pending-set`; reboot required. |
@@ -136,10 +142,18 @@ A refusal never blocks node-agent: it decides from the outcome and from
 `OpenDesignated`'s classified error.
 
 `ReclaimRetired` is the caller's decision. A tombstone exists so that a start
-racing an uninstall cannot install a replacement: a fresh graph adopted by an
-agent that is then deleted is armed with no owner and keeps Strict pods
-fenced. The caller passes it only when it knows that no uninstall of its
-release is in progress.
+racing an uninstall cannot install a replacement. The race: the uninstall
+retires the graph while the DaemonSet still exists, the agent restarts, a
+reclaim creates a fresh graph that the agent registers and arms, then the
+DaemonSet is deleted; the fresh graph is armed with no owner and keeps Strict
+pods fenced. The caller passes `ReclaimRetired` only when all of these hold:
+
+1. No `FenceRetirement` request exists for its namespace and release. If the
+   API server cannot be reached, it does not pass the flag.
+2. Its own DaemonSet has no `deletionTimestamp`.
+3. Its retirement consumer retires any graph it adopted whenever a request
+   for its release exists, even one whose status already lists this node as
+   done, so a request created after the check still retires the fresh graph.
 
 `OpenDesignated` and `RetireDesignatedByOwner` read this boot's record and,
 only when there is none, the fleet-wide qualification enrollment; a node with

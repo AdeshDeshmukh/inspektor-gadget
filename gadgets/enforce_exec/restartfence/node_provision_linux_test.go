@@ -26,13 +26,16 @@ var provisionObject = []byte("fence object")
 
 // fakeNodeRecords is an in-memory record directory that logs every write.
 type fakeNodeRecords struct {
-	log                      *[]string
-	prepareErr, readErr      error
-	fleet                    bool
-	enrollment               *fenceretire.NodeEnrollment
-	writeErr, reclaimErr     error
-	outcomes                 []NodeProvisionOutcome
-	reclaims                 []NodeReclaim
+	log                  *[]string
+	prepareErr, readErr  error
+	fleet                bool
+	enrollment           *fenceretire.NodeEnrollment
+	writeErr, reclaimErr error
+	outcomes             []NodeProvisionOutcome
+	reclaims             []NodeReclaim
+	// evidence holds reclaim evidence by name, with the store's contract:
+	// identical bytes are accepted again, different bytes are EEXIST.
+	evidence                 map[[32]byte][]byte
 	appearDuringConfirmation bool
 	// bootOverride is the kernel tests' real boot.
 	bootOverride string
@@ -92,6 +95,16 @@ func (r *fakeNodeRecords) WriteReclaim(boot string, id [32]byte, raw []byte) err
 	if boot != r.boot() || id == ([32]byte{}) || json.Unmarshal(raw, &e) != nil {
 		panic("invalid reclaim write")
 	}
+	if prev, ok := r.evidence[id]; ok {
+		if string(prev) != string(raw) {
+			return unix.EEXIST
+		}
+		return nil
+	}
+	if r.evidence == nil {
+		r.evidence = map[[32]byte][]byte{}
+	}
+	r.evidence[id] = slices.Clone(raw)
 	r.reclaims = append(r.reclaims, e)
 	return nil
 }
@@ -275,7 +288,6 @@ func TestNodeProvisionPrechecksCreateNothing(t *testing.T) {
 			f.env.cgroupV2 = func() error { return fmt.Errorf("%w: v1", ErrUnsupportedNode) }
 		}, ReasonCgroupV1, true, ErrUnsupportedNode},
 		{"fleet-managed node", func(f *provisionFixture) { f.records.fleet = true }, ReasonFleetManaged, true, nil},
-		{"untrusted record", func(f *provisionFixture) { f.records.readErr = errors.New("other-writable") }, ReasonRecordUntrusted, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProvisionFixture()
@@ -541,5 +553,100 @@ func TestNodeProvisionOutcomeJSON(t *testing.T) {
 	}
 	if !out.Recorded {
 		t.Fatal("outcome not recorded")
+	}
+}
+
+// Another provisioner creates and records a graph after this run's early
+// checks and before it takes the lock: the decision must use the record read
+// under the lock, so the fresh recorded graph is left alone.
+func TestNodeProvisionReadsRecordUnderTheLock(t *testing.T) {
+	f := newProvisionFixture()
+	fresh := provisionReceipt(0x40)
+	open := f.env.open
+	f.env.open = func(object []byte, boot string) (nodeGraphSession, error) {
+		f.graph.names = []string{enrolledFenceDirectory}
+		f.graph.graph = nodeGraphView{receipt: fresh, links: true, complete: true}
+		f.records.enrollment = recordFor(fresh)
+		return open(object, boot)
+	}
+	out := f.run(t, NodeProvisionRequest{})
+	if out.Outcome != NodeProvisionNoOp || out.Reclaimed != nil {
+		t.Fatalf("concurrently provisioned graph = %+v", out)
+	}
+	if !slices.Equal(f.log, []string{"inspect-graph"}) || f.records.enrollment == nil {
+		t.Fatalf("operations = %v, record %+v", f.log, f.records.enrollment)
+	}
+
+	// The fleet-wide enrollment appearing before the lock is also seen.
+	f = newProvisionFixture()
+	open = f.env.open
+	f.env.open = func(object []byte, boot string) (nodeGraphSession, error) {
+		f.records.fleet = true
+		return open(object, boot)
+	}
+	requireRefused(t, f.run(t, NodeProvisionRequest{}), ReasonFleetManaged)
+	if len(f.log) != 0 {
+		t.Fatalf("operations on a fleet-managed node = %v", f.log)
+	}
+}
+
+// A retired reclaim interrupted after its evidence was written (here, the
+// set removal fails) is resumed by the next run: the evidence it writes again
+// is identical, so the store accepts it.
+func TestNodeProvisionResumesInterruptedReclaim(t *testing.T) {
+	f := newProvisionFixture()
+	old := provisionReceipt(0x50)
+	f.graph.names = []string{enrolledFenceDirectory}
+	f.graph.graph = nodeGraphView{receipt: old, state: retired, lastIncarnation: 2, census: 1,
+		counts: map[uint64]Totals{7: {Denied: 3}}, links: true, complete: true}
+	f.records.enrollment = recordFor(old)
+	f.graph.reclaimErr = errors.New("interrupted")
+	requireRefused(t, f.run(t, NodeProvisionRequest{ReclaimRetired: true}), ReasonReclaimFailed)
+	if !slices.Equal(f.log, []string{"inspect-graph", "write-reclaim", "remove-record", "reclaim " + enrolledFenceDirectory}) ||
+		len(f.records.evidence) != 1 {
+		t.Fatalf("first run operations = %v, evidence %d", f.log, len(f.records.evidence))
+	}
+
+	f.graph.reclaimErr = nil
+	f.records.outcomes, f.log, f.graph.closed, f.opened = nil, nil, false, false
+	out := f.run(t, NodeProvisionRequest{ReclaimRetired: true})
+	if out.Outcome != NodeProvisionCreated || out.Reclaimed == nil || out.Reclaimed.Kind != reclaimRetired {
+		t.Fatalf("resumed reclaim = %+v", out)
+	}
+	if !slices.Equal(f.log, []string{"inspect-graph", "write-reclaim", "reclaim " + enrolledFenceDirectory, "create", "write-record"}) ||
+		len(f.records.evidence) != 1 || len(f.records.reclaims) != 1 {
+		t.Fatalf("resumed operations = %v, evidence %d", f.log, len(f.records.evidence))
+	}
+
+	// Different evidence under the same birth is never overwritten.
+	f = newProvisionFixture()
+	f.graph.names = []string{enrolledFenceDirectory}
+	f.graph.graph = nodeGraphView{receipt: old, state: retired, links: true, complete: true}
+	f.records.evidence = map[[32]byte][]byte{[32]byte(old.birth): []byte(`{"kind":"other"}`)}
+	out = f.run(t, NodeProvisionRequest{ReclaimRetired: true})
+	requireRefused(t, out, ReasonReclaimFailed)
+	if slices.Contains(f.log, "reclaim "+enrolledFenceDirectory) {
+		t.Fatalf("set removed without its evidence: %v", f.log)
+	}
+}
+
+func TestNodeProvisionBootMismatchHasItsOwnReason(t *testing.T) {
+	f := newProvisionFixture()
+	f.env.open = func([]byte, string) (nodeGraphSession, error) {
+		return nil, fmt.Errorf("%w: test", errNodeBootMismatch)
+	}
+	requireRefused(t, f.run(t, NodeProvisionRequest{}), ReasonBootMismatch)
+}
+
+// The record is read under the lock: an untrusted one is refused there,
+// before anything is inspected or changed.
+func TestNodeProvisionUntrustedRecordRefusedUnderLock(t *testing.T) {
+	f := newProvisionFixture()
+	f.graph.names = []string{enrolledFenceDirectory}
+	f.records.readErr = errors.New("other-writable")
+	out := f.run(t, NodeProvisionRequest{})
+	requireRefused(t, out, ReasonRecordUntrusted)
+	if !out.Recorded || !f.opened || len(f.log) != 0 {
+		t.Fatalf("untrusted record: recorded %v opened %v operations %v", out.Recorded, f.opened, f.log)
 	}
 }
