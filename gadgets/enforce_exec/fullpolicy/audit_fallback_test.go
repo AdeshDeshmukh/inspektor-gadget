@@ -46,7 +46,7 @@ func TestAuditUncertainFallbackDecision(t *testing.T) {
 			}
 			want := Decision{
 				Action: tc.wantAction, Mode: tc.wantMode, Block: tc.wantBlock,
-				UncertainFallback: tc.wantFallback, SuppressRoles: tc.wantSuppress,
+				UncertainFallback: tc.wantFallback, UncertainDeny: tc.wantFallback, SuppressRoles: tc.wantSuppress,
 				SetRoles: map[string]string{}, AuditUnknown: map[string]bool{},
 				UncertainRoles: map[string]bool{}, RoleWrites: map[string]bool{},
 			}
@@ -87,7 +87,7 @@ func TestAuditUncertainFallbackMergedPolicyOrder(t *testing.T) {
 		want  Decision
 	}{
 		{name: "audit-default", extra: Policy{ID: "empty", Revision: "empty-revision", Mode: Audit}, want: Decision{
-			Action: Deny, Mode: Audit, UncertainFallback: true, SuppressRoles: true,
+			Action: Deny, Mode: Audit, UncertainFallback: true, UncertainDeny: true, SuppressRoles: true,
 			Matches:  []Match{{PolicyID: fallback.ID, Revision: fallback.Revision, Action: Deny, Mode: Audit}},
 			SetRoles: map[string]string{}, AuditUnknown: map[string]bool{unknown.ID: true}, UncertainRoles: map[string]bool{unknown.ID: true}, RoleWrites: map[string]bool{unknown.ID: true},
 		}},

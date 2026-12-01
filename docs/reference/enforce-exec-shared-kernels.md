@@ -70,7 +70,7 @@ its `tracers.tar` and checks the manifest digest; the builder fails on any
 digest that differs from the pins.
 
 Limits every host must plan for (details in the README sections "Geometry
-limits" and "Host contract"):
+limits", "Host contract" and "Accepted residuals: root anchor and mounts"):
 
 - at most 64 possible CPUs per host (hard limit): on a host with more (for
   example a 96- or 192-vCPU instance) the shared node is not started and the
@@ -102,6 +102,25 @@ limits" and "Host contract"):
   briefly observe `ErrSharedBindingCapacity` while pins close); non-live nodes
   keep their physical scopes until teardown;
 - Strict needs the agent in the host pid and time namespaces;
+- a pod outside the host user namespace (`hostUsers: false`) is refused at
+  adoption with `AdoptionUserNamespaceNotHost`, in Strict and in Audit.
+  This changes earlier behaviour: such pods were adopted before. Audit
+  refuses them too because inside its own user namespace a pod can mount
+  and `pivot_root`, so its Audit facts would be unreliable;
+- a container whose init changes its root (`chroot`) before adoption is
+  refused with `AdoptionRootNotNamespaceRoot` (Strict and Audit);
+- after adoption, a Strict binding's `chroot` is refused. An Audit workload
+  holding `CAP_SYS_CHROOT` can still `chroot` and make its path facts
+  unreliable: this is reported only, per binding (`RootMismatches`, once
+  `RootAnchored`) and in the verdict events (`uncertain 1`; `uncertain_deny
+  1` when a deny could not be decided because of an unknown fact, see the
+  README section "Verdict events"), never blocked;
+- the root and user namespace rules are measured with runc using
+  `pivot_root` on Debian 13 (6.12) and Ubuntu 26.04 (7.0). crun, runc with
+  `no_pivot` (`MS_MOVE` then `chroot`), AL2023 and Bottlerocket are not
+  measured yet: a root layout the rule does not expect refuses the
+  container's adoption; it is never adopted on a wrong root. Kata
+  (VM-isolated containers) is out of scope;
 - a mount over a path inside the container's root after adoption is not
   prevented (accepted residual; it needs `CAP_SYS_ADMIN` in the container).
 

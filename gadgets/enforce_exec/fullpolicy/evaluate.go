@@ -57,6 +57,14 @@ type Decision struct {
 	// SuppressRoles also cancels proposals from earlier checks in this exec.
 	SuppressRoles     bool
 	UncertainFallback bool // Audit fallback deny may be suppressed by an unknown allow.
+	// UncertainDeny: a deny could not be decided because of an UNKNOWN
+	// fact (an Audit deny rule whose match was UNKNOWN, or
+	// UncertainFallback). It equals the C evaluator's
+	// FE_AUDIT_GLOBAL_SUPPRESS bit. The verdict event reports it as
+	// uncertain_deny only on a decision without an evaluation error (error
+	// 0): with an Enforce evaluation error (the fail-closed error 2 or 3)
+	// and on every fault event, uncertain_deny stays 0.
+	UncertainDeny bool
 }
 
 // ReferenceMetadata is source-only diagnostic/provenance output. It is not
@@ -297,6 +305,7 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 			return strings.Compare(a.Rule, b.Rule)
 		})
 	}
+	d.UncertainDeny = uncertainDeny
 	d.SuppressRoles = uncertainDeny || d.Action == Deny || evaluationError != nil
 	if d.SuppressRoles {
 		clear(d.SetRoles)
