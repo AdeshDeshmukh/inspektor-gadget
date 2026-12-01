@@ -14,6 +14,15 @@ import (
 // object. The legacy profile and its filesystem/manifest ABI are unchanged.
 const enrolledFenceDirectory = fenceDirectory + "-enrolled-v1"
 
+// EnrolledGraphParent is the host bpffs directory that holds the enrolled
+// graph and every other fence-* entry; its flock serializes every graph
+// operation. EnrolledGraphRoot is the designated build's graph. Both are fixed
+// host paths (the host bpffs mounted at /sys/fs/bpf), not configuration.
+const (
+	EnrolledGraphParent = "/sys/fs/bpf/kubescape"
+	EnrolledGraphRoot   = EnrolledGraphParent + "/" + enrolledFenceDirectory
+)
+
 type pinProfile uint8
 
 const (

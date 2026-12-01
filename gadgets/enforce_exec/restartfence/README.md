@@ -8,9 +8,12 @@ by this guard and are counted. No timeout releases the fence.
 ## Integration order
 
 1. Open and attest the fence before attaching the product engine. Use the
-   embedded ELF from `Object` on a supported target. An unavailable object,
-   missing/unsupported hook, pin mismatch, or failed registration is a
-   readiness refusal, not a signal to continue without the fence.
+   embedded ELF from `Object` on a supported target. A pin mismatch, a
+   graph that is present but not adoptable, or a failed registration is a
+   readiness refusal, not a signal to continue without the fence. The
+   designated start (`OpenDesignated`) classifies only three errors as "no
+   fence on this node": `ErrGraphAbsent`, `ErrUnsupportedNode` and
+   `ErrRetired`; see its doc comment.
 2. Register with a one-use kernel challenge. A new incarnation does not
    un-fence existing workloads. Resolve trusted host pod and container
    cgroup-v2 descriptors; PublishCensus publishes the pod mark and known

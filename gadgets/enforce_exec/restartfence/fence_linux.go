@@ -197,7 +197,7 @@ func (f *Fence) Register() (uint64, error) {
 		}
 		if live != 0 {
 			if live != f.incarnation {
-				return fmt.Errorf("another fence incarnation is live")
+				return ErrLiveIncarnation
 			}
 			id, err := readOwner(p)
 			if err != nil {
@@ -385,14 +385,14 @@ func checkCgroupV2() error {
 		return fmt.Errorf("stat cgroup mount: %w", err)
 	}
 	if fs.Type != unix.CGROUP2_SUPER_MAGIC {
-		return fmt.Errorf("exec restart fence requires a unified cgroup v2 host")
+		return fmt.Errorf("%w: exec restart fence requires a unified cgroup v2 host", ErrUnsupportedNode)
 	}
 	membership, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
 		return fmt.Errorf("read process cgroup membership: %w", err)
 	}
 	if !unifiedCgroupEntry(string(membership)) {
-		return fmt.Errorf("exec restart fence refuses v1/hybrid cgroup membership")
+		return fmt.Errorf("%w: exec restart fence refuses v1/hybrid cgroup membership", ErrUnsupportedNode)
 	}
 	return nil
 }

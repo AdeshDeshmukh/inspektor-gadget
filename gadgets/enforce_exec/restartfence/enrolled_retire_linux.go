@@ -67,6 +67,10 @@ func lockExistingEnrolledGraph(root string, object []byte, nonblocking bool) (_ 
 		return nil, nil, err
 	}
 	parent, err := lockPinRootMode(root, false, enrolledPinProfile, nonblocking)
+	if errors.Is(err, unix.ENOENT) {
+		// Without the parent there is no fence-* entry at all.
+		return nil, nil, fmt.Errorf("%w: enrolled fence parent is absent: %w", ErrGraphAbsent, err)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -86,7 +90,8 @@ func lockExistingEnrolledGraph(root string, object []byte, nonblocking bool) (_ 
 		return nil, nil, err
 	}
 	if !present {
-		return nil, nil, fmt.Errorf("existing enrolled fence is absent: %w", unix.ENOENT)
+		// The sibling check above already refused any other fence-* entry.
+		return nil, nil, fmt.Errorf("%w: existing enrolled fence is absent: %w", ErrGraphAbsent, unix.ENOENT)
 	}
 	if !p.hasEnrolledReceipt() {
 		return nil, nil, errEnrolledGraphIdentity

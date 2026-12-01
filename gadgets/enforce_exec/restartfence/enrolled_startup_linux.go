@@ -156,6 +156,14 @@ func openEnrolledStartup(ctx context.Context, root string, object []byte, confir
 			out = nil
 		}
 	}()
+	// A retired tombstone denies nothing whichever enrollment names it, and
+	// its enrollment record may already be gone (reclaim removes the record
+	// before the graph). Report it as retired before the enrollment check.
+	if state, err := readState(p); err != nil {
+		return nil, err
+	} else if state == retired {
+		return nil, ErrRetired
+	}
 	binding, err := confirmStartupEnrollment(ctx, p.receipt, [32]byte{}, confirm)
 	if err != nil {
 		return nil, err
