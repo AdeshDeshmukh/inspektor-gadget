@@ -1544,9 +1544,8 @@ FE_INLINE int fe_rule_match(struct fe_eval_context *e, const struct fe_rule *r,
 /* Merge contract rules 4 and 5. Each policy without a matching rule still
  * applies its default deny when no enforced rule decided the exec:
  * - rule 5: audit denies lift no default deny;
- * - rule 4: only an enforced allow lifts another policy's enforced default
- *   deny. An audit allow only reports; it still lifts an audit default deny,
- *   because neither changes enforcement.
+ * - rule 4: only an enforced allow lifts another policy's default deny. An
+ *   audit allow only reports, so an audit default deny stays a would-deny.
  * A policy's own matching rule still replaces its own default. */
 FE_INLINE int fe_foreign_default_deny(void *blob_context, fm_u32 policies,
 				      fm_u32 matched, fm_u32 allow_mode,
@@ -1563,7 +1562,7 @@ FE_INLINE int fe_foreign_default_deny(void *blob_context, fm_u32 policies,
 		const struct fe_policy *p = FE_POLICY_LOOKUP(blob_context, i);
 		if (!p || p->fallback > 2 || p->mode < 1 || p->mode > 2)
 			return -1;
-		if (p->fallback != 2 || (allow && p->mode != 2))
+		if (p->fallback != 2)
 			continue;
 		*deny = 1;
 		if (p->mode > *deny_mode)

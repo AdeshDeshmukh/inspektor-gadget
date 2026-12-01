@@ -112,7 +112,7 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 	d := Decision{Action: Allow, Mode: Audit, SetRoles: map[string]string{}, AuditUnknown: map[string]bool{}, UncertainRoles: map[string]bool{}, RoleWrites: map[string]bool{}}
 	var evaluationError error
 	uncertainDeny, uncertainAllow := false, false
-	matched, allowMatched := false, false
+	matched := false
 	policyMatched := make([]bool, len(p.policies))
 	allowMode, denyMode := Audit, Audit
 	for pi, policy := range p.policies {
@@ -177,7 +177,6 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 					d.Block = true
 				}
 			} else {
-				allowMatched = true
 				if mode == Enforce {
 					allowMode = Enforce
 				}
@@ -245,9 +244,9 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 	// Merge contract rules 4 and 5. Each policy without a matching rule still
 	// applies its default deny when no enforced rule decided the exec:
 	//   - rule 5: audit denies lift no default deny;
-	//   - rule 4: only an enforced allow lifts another policy's enforced
-	//     default deny. An audit allow only reports; it still lifts an audit
-	//     default deny, because neither changes enforcement.
+	//   - rule 4: only an enforced allow lifts another policy's default deny.
+	//     An audit allow only reports, so an audit default deny stays a
+	//     would-deny.
 	// A policy's own matching rule still replaces its own default.
 	if matched && allowMode != Enforce && denyMode == Audit {
 		origins := map[string]bool{}
@@ -259,9 +258,6 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 			mode := ps.DefaultMode
 			if mode == "" {
 				mode = ps.Mode
-			}
-			if allowMatched && mode != Enforce {
-				continue
 			}
 			if ps.DefaultOriginPresent || ps.DefaultOrigin != "" {
 				origins[ps.DefaultOrigin] = true

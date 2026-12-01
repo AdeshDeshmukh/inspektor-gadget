@@ -331,15 +331,16 @@ func runEvaluatorParity(t *testing.T, run func(*testing.T, *KernelProgram, evalu
 	multi("audit-deny-keeps-foreign-enforced-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny, Rules: []Rule{{Name: "app", Action: Allow, Target: Target{Path: []string{"/app/**"}}}}}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "flag", Action: Deny, Target: Target{Path: []string{"/bin/tool"}}}}}})
 	multi("audit-deny-and-audit-allow-keep-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "flag", Action: Deny}}}, {ID: "s", Revision: "r", Mode: Audit, Rules: []Rule{rule}}})
 	// Merge contract rule 4: only an enforced allow lifts another policy's
-	// enforced default deny. An audit allow still lifts an audit default deny.
+	// default deny. An audit allow lifts no default deny, so an audit default
+	// deny stays a would-deny.
 	multi("enforced-allow-lifts-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Enforce, Rules: []Rule{rule}}})
 	multi("enforced-rule-in-audit-policy-lifts-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "grant", Action: Allow, Mode: Enforce}}}})
-	multi("audit-allow-lifts-foreign-audit-default", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{rule}}})
+	multi("audit-allow-keeps-foreign-audit-default", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{rule}}})
 	// An audit allow that writes a role loses it when a foreign enforced
 	// default deny decides the exec.
 	multi("audit-allow-role-cleared-by-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{{Name: "grant", Action: Allow, Target: Target{SetRole: "one"}}}}})
 	multi("own-audit-allow-replaces-own-default", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny, Rules: []Rule{{Name: "grant", Action: Allow, Mode: Audit}}}, {ID: "q", Revision: "r", Mode: Audit, Default: Allow}})
-	multi("audit-allow-keeps-only-enforced-defaults", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{rule}}, {ID: "s", Revision: "r", Mode: Enforce, Default: Deny}})
+	multi("audit-allow-keeps-every-foreign-default", []Policy{{ID: "p", Revision: "r", Mode: Audit, Default: Deny}, {ID: "q", Revision: "r", Mode: Audit, Rules: []Rule{rule}}, {ID: "s", Revision: "r", Mode: Enforce, Default: Deny}})
 	multi("audit-deny-own-default-replaced", []Policy{{ID: "p", Revision: "r", Mode: Enforce, Default: Deny, Rules: []Rule{{Name: "flag", Action: Deny, Mode: Audit}}}, {ID: "q", Revision: "r", Mode: Audit, Default: Deny}})
 	eight := make([]Policy, 8)
 	for i := range eight {
@@ -572,8 +573,8 @@ func runEvaluatorParity(t *testing.T, run func(*testing.T, *KernelProgram, evalu
 		"audit-deny-and-audit-allow-keep-foreign-default":     {1, 2},
 		"enforced-allow-lifts-foreign-default":                {0, 2},
 		"enforced-rule-in-audit-policy-lifts-foreign-default": {0, 2},
-		"audit-allow-lifts-foreign-audit-default":             {0, 1},
-		"audit-allow-keeps-only-enforced-defaults":            {1, 2},
+		"audit-allow-keeps-foreign-audit-default":             {1, 1},
+		"audit-allow-keeps-every-foreign-default":             {1, 2},
 		"audit-allow-keeps-highest-policy-default":            {1, 2},
 		"audit-allow-role-cleared-by-foreign-default":         {1, 2},
 		"own-audit-allow-replaces-own-default":                {0, 1},

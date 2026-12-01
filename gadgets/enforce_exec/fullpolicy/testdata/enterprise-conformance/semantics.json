@@ -93,15 +93,15 @@
       ]
     },
     {
-      "name": "audit-allow-lifts-foreign-audit-default",
+      "name": "audit-allow-keeps-foreign-audit-default",
       "policies": [
         {"ID": "a", "Revision": "r1", "Mode": "audit", "RootRole": "agent", "Default": "deny", "Rules": []},
         {"ID": "b", "Revision": "r1", "Mode": "audit", "RootRole": "agent", "Default": "allow", "Rules": [{"Name": "allow-tool", "Origin": "authored", "Action": "allow", "Target": {"Path": ["/bin/tool"]}}]}
       ],
       "cases": [
-        {"name": "audit-allow-lifts-audit-default",
+        {"name": "audit-allow-keeps-audit-default-as-would-deny",
          "facts": {"TargetPath": "/bin/tool"},
-         "want": {"decision": {"Action": "allow", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "b", "Revision": "r1", "Rule": "allow-tool", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "audit"}, {"PolicyID": "b", "Revision": "r1", "Rule": "allow-tool", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
       ]
     },
     {
