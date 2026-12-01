@@ -41,15 +41,17 @@ const (
 	ReasonBootUnknown        NodeProvisionReason = "boot-unknown"
 	ReasonRecordDirUntrusted NodeProvisionReason = "record-dir-untrusted"
 	// Unsupported node (ErrUnsupportedNode): nothing was created.
-	ReasonUnsupportedArch  NodeProvisionReason = "unsupported-arch"
-	ReasonBPFLSMInactive   NodeProvisionReason = "bpf-lsm-inactive"
-	ReasonCgroupV1         NodeProvisionReason = "cgroup-v1"
-	ReasonNodeCheckFailed  NodeProvisionReason = "node-check-failed"
-	ReasonFleetManaged     NodeProvisionReason = "fleet-managed"
-	ReasonRecordUntrusted  NodeProvisionReason = "record-untrusted"
-	ReasonGraphLocked      NodeProvisionReason = "graph-locked"
-	ReasonGraphParent      NodeProvisionReason = "graph-parent"
-	ReasonBootMismatch     NodeProvisionReason = "boot-mismatch" // object built for another boot
+	ReasonUnsupportedArch NodeProvisionReason = "unsupported-arch"
+	ReasonBPFLSMInactive  NodeProvisionReason = "bpf-lsm-inactive"
+	ReasonCgroupV1        NodeProvisionReason = "cgroup-v1"
+	ReasonNodeCheckFailed NodeProvisionReason = "node-check-failed"
+	ReasonFleetManaged    NodeProvisionReason = "fleet-managed"
+	ReasonRecordUntrusted NodeProvisionReason = "record-untrusted"
+	ReasonGraphLocked     NodeProvisionReason = "graph-locked"
+	ReasonGraphParent     NodeProvisionReason = "graph-parent"
+	// The boot ID read when the fence input is prepared differs from the one
+	// read at the start of the run (both are runtime reads, never the object's).
+	ReasonBootMismatch     NodeProvisionReason = "boot-mismatch"
 	ReasonForeignEntry     NodeProvisionReason = "foreign-entry"
 	ReasonPendingSet       NodeProvisionReason = "pending-set"
 	ReasonUnadoptableGraph NodeProvisionReason = "unadoptable-graph"
@@ -60,6 +62,8 @@ const (
 	ReasonReclaimFailed    NodeProvisionReason = "reclaim-failed"
 	ReasonCreateFailed     NodeProvisionReason = "create-failed"
 	ReasonRecordFailed     NodeProvisionReason = "record-write-failed"
+	// The run's context was cancelled or its deadline expired.
+	ReasonCanceled NodeProvisionReason = "canceled"
 )
 
 // NodeProvisionRequest carries only diagnostics and the caller's reclaim
@@ -76,8 +80,10 @@ type NodeProvisionRequest struct {
 	ReclaimRetired bool
 }
 
-// NodeProvisionOutcome is written to the record directory on every run and
-// returned to the caller.
+// NodeProvisionOutcome is returned to the caller on every run. It is written
+// to the record directory only once that directory is trusted (not, for
+// example, for a non-root run); Recorded reports whether the write happened
+// and RecordError why it did not.
 type NodeProvisionOutcome struct {
 	Format         int                 `json:"format"`
 	Outcome        string              `json:"outcome"`
@@ -141,7 +147,8 @@ const (
 // ProvisionNodeLocal is the node-local (per-boot) provisioning entry run by
 // node-agent as a separate process before OpenDesignated. It derives the boot
 // and object itself, never adopts or registers, and never changes an armed or
-// registered graph. Every run returns and records an outcome.
+// registered graph. Every run returns an outcome; it is also recorded once the
+// record directory is trusted (see NodeProvisionOutcome.Recorded).
 func ProvisionNodeLocal(ctx context.Context, req NodeProvisionRequest) NodeProvisionOutcome {
 	return runNodeProvision(ctx, req, hostNodeProvisionEnv())
 }
@@ -156,6 +163,8 @@ type nodeRecordStore interface {
 	RemoveEnrollment(boot string) error
 	WriteOutcome(boot string, raw []byte) error
 	WriteReclaim(boot string, id [32]byte, raw []byte) error
+	MarkRetiredReclaim(boot string) error
+	RetiredReclaimMarked(boot string) (bool, error)
 }
 
 // nodeGraphSession runs with the enrolled graph's parent lock held.
@@ -229,6 +238,9 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 		}
 	}()
 	refuse := func(reason NodeProvisionReason, err error) NodeProvisionOutcome {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			reason = ReasonCanceled
+		}
 		out.Outcome, out.Reason = NodeProvisionRefused, reason
 		if err != nil {
 			out.Detail = err.Error()
@@ -276,7 +288,7 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return refuse(ReasonInvalidRequest, err)
+		return refuse(ReasonCanceled, err)
 	}
 	// The fleet-wide qualification enrollment owns its nodes' graphs. This
 	// early check only keeps the parent from being created on such a node;
@@ -316,6 +328,16 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 	if err != nil {
 		return refuse(ReasonRecordUntrusted, err)
 	}
+	// A retired reclaim this boot (complete or interrupted) keeps the
+	// caller's opt-in required for every later reclaim or create this boot:
+	// an interrupted one can leave a set, or nothing, that no longer reads as
+	// retired.
+	retiredReclaimed, err := env.records.RetiredReclaimMarked(boot)
+	if err != nil {
+		return refuse(ReasonRecordUntrusted, err)
+	}
+	optInMissing := func() bool { return retiredReclaimed && !req.ReclaimRetired }
+	errRetiredReclaimed := fmt.Errorf("%w: a retired graph was reclaimed this boot; a fresh graph needs ReclaimRetired again", ErrRetired)
 	names, err := session.entries()
 	if err != nil {
 		return refuse(ReasonGraphParent, err)
@@ -334,6 +356,10 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 	}
 
 	reclaim := func(set string, view nodeGraphView, kind string) error {
+		// Nothing is removed once the run is cancelled.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		evidence := &NodeReclaim{Kind: kind, Set: set, LastIncarnation: view.lastIncarnation, CensusRows: view.census}
 		id := [32]byte(view.receipt.birth)
 		if view.receipt.complete() {
@@ -352,6 +378,11 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 		}
 		// Dump the evidence, then drop the record, then the set: a crash in
 		// between leaves a set without a record, which stays reclaimable.
+		if kind == reclaimRetired {
+			if err := env.records.MarkRetiredReclaim(boot); err != nil {
+				return fmt.Errorf("mark retired reclaim: %w", err)
+			}
+		}
 		if err := env.records.WriteReclaim(boot, id, raw); err != nil {
 			return fmt.Errorf("record reclaim evidence: %w", err)
 		}
@@ -388,6 +419,9 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 		if recorded {
 			return refuse(ReasonStaleRecord, errors.New("node enrollment exists without a published graph"))
 		}
+		if optInMissing() {
+			return refuse(ReasonRetired, errRetiredReclaimed)
+		}
 		if err := reclaim(pending, view, kind); err != nil {
 			return refuse(ReasonReclaimFailed, err)
 		}
@@ -416,6 +450,9 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 		case recorded:
 			return refuse(ReasonRecordMismatch, errors.New("enrolled graph does not match this boot's node enrollment"))
 		case view.neverRegistered():
+			if optInMissing() {
+				return refuse(ReasonRetired, errRetiredReclaimed)
+			}
 			if err := reclaim(enrolledFenceDirectory, view, reclaimNeverRegistered); err != nil {
 				return refuse(ReasonReclaimFailed, err)
 			}
@@ -428,8 +465,11 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 	if recorded {
 		return refuse(ReasonStaleRecord, errors.New("node enrollment exists without a published graph"))
 	}
+	if optInMissing() {
+		return refuse(ReasonRetired, errRetiredReclaimed)
+	}
 	if err := ctx.Err(); err != nil {
-		return refuse(ReasonCreateFailed, err)
+		return refuse(ReasonCanceled, err)
 	}
 	receipt, err := session.create(ctx, func() error {
 		// Under the lock, between the two absence checks: still no record

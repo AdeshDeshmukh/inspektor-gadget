@@ -24,8 +24,11 @@ func TestNodeRecordWriterPublishesExclusivePrivateRecords(t *testing.T) {
 	dir := filepath.Join(records.base, NodeEnrollmentDir)
 	for d := dir; d != records.base; d = filepath.Dir(d) {
 		info, err := os.Lstat(d)
-		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
-			t.Fatalf("created %s: %v %v", d, info.Mode(), err)
+		if err != nil {
+			t.Fatalf("created %s: %v", d, err)
+		}
+		if !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Fatalf("created %s: %v", d, info.Mode())
 		}
 	}
 
@@ -34,8 +37,11 @@ func TestNodeRecordWriterPublishesExclusivePrivateRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Lstat(filepath.Join(dir, nodeEnrollmentName(testNodeBoot)))
-	if err != nil || info.Mode().Perm() != 0o400 || !info.Mode().IsRegular() {
-		t.Fatalf("record mode %v: %v", info.Mode(), err)
+	if err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if info.Mode().Perm() != 0o400 || !info.Mode().IsRegular() {
+		t.Fatalf("record mode %v", info.Mode())
 	}
 	got, raw, err := records.Enrollment(testNodeBoot)
 	if err != nil || got != want {
@@ -113,5 +119,39 @@ func TestNodeRecordWriterRefusesUntrustedDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, nodeEnrollmentName(testNodeBoot))); !os.IsNotExist(err) {
 		t.Fatalf("record exists: %v", err)
+	}
+}
+
+func TestNodeRecordRetiredReclaimMarkerSurvivesAndIsAccepted(t *testing.T) {
+	records := NodeRecords{base: testRecordBase(t), owner: uint32(os.Geteuid())}
+	if marked, err := records.RetiredReclaimMarked(testNodeBoot); err != nil || marked {
+		t.Fatalf("marker before any reclaim = %v, %v", marked, err)
+	}
+	if err := records.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if marked, err := records.RetiredReclaimMarked(testNodeBoot); err != nil || marked {
+		t.Fatalf("marker in an empty directory = %v, %v", marked, err)
+	}
+	for range 2 {
+		if err := records.MarkRetiredReclaim(testNodeBoot); err != nil {
+			t.Fatalf("mark (resumed reclaim accepted): %v", err)
+		}
+	}
+	if marked, err := records.RetiredReclaimMarked(testNodeBoot); err != nil || !marked {
+		t.Fatalf("marker after a retired reclaim = %v, %v", marked, err)
+	}
+	if marked, err := records.RetiredReclaimMarked("11111111-2222-4333-8444-555555555555"); err != nil || marked {
+		t.Fatalf("marker read for another boot = %v, %v", marked, err)
+	}
+	marker := filepath.Join(records.base, NodeEnrollmentDir, nodeRetiredReclaimName(testNodeBoot))
+	if err := os.Chmod(marker, 0o622); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := records.RetiredReclaimMarked(testNodeBoot); !errors.Is(err, errEnrollment) {
+		t.Fatalf("group-writable marker read = %v", err)
+	}
+	if err := records.MarkRetiredReclaim(testNodeBoot); err == nil {
+		t.Fatal("group-writable marker accepted")
 	}
 }

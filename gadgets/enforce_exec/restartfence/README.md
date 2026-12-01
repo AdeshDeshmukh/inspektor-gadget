@@ -113,8 +113,10 @@ Each run, in this order:
    qualification enrollment (`/etc/kubescape/fence-retirement`) is refused.
 3. Creates the bpffs parent `/sys/fs/bpf/kubescape` if it is missing (only on
    bpffs, 0700, owned by root; an existing parent must already be that) and
-   takes its lock without waiting. An embedded object built for another boot
-   is refused `boot-mismatch`.
+   takes its lock without waiting. If the boot ID read while preparing the
+   fence input differs from the one read in step 1 (both are runtime reads of
+   `/proc/sys/kernel/random/boot_id`, not part of the object), the run is
+   refused `boot-mismatch`.
 4. Reads this boot's record and checks the fleet-wide enrollment again under
    the lock, so a graph another provisioner created and recorded before this
    run took the lock is seen with its record. Then decides:
@@ -135,9 +137,22 @@ link pins before map pins, so an interrupted reclaim leaves a pending set that
 the next run can still prove and remove. A graph created without its record
 (a failed record write) has never registered and is reclaimed by the next run.
 
-Every run writes its outcome (`created`, `no-op` or `refused` with a typed
-reason) to `outcome-<boot>.json` in the record directory and prints it on
-stdout. The command exits 0 for every outcome; only a usage error exits 2.
+Before a retired reclaim removes anything it writes the marker
+`retired-reclaim-<boot>`, which stays for the rest of the boot. While it
+exists, every later reclaim or create this boot (a pending set left by an
+interrupted reclaim, a never-registered graph, or no graph at all) is refused
+`retired` unless the caller passes `ReclaimRetired` again: an interrupted
+reclaim can leave a set, or nothing, that no longer reads as retired, and
+the caller's decision must be made afresh. Nothing is removed once the run's
+context has expired; a cancelled run is refused `canceled`.
+
+Every run returns its outcome (`created`, `no-op` or `refused` with a typed
+reason) and the command prints it on stdout. Once the record directory is
+trusted (step 1), the outcome is also written to `outcome-<boot>.json`;
+`recorded` says whether that write happened and `recordError` why not (for
+example a non-root run). The command exits 0 for every printed outcome,
+including a refusal; a usage error exits 2, and a failure to print the
+outcome exits 3.
 A refusal never blocks node-agent: it decides from the outcome and from
 `OpenDesignated`'s classified error.
 

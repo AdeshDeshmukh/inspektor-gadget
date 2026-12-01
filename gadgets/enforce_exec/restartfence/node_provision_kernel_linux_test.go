@@ -8,7 +8,6 @@ package restartfence
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,8 +52,14 @@ func newKernelProvision(t *testing.T) *kernelProvision {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent := filepath.Join("/sys/fs/bpf", fmt.Sprintf("ig-restartfence-test-%d", os.Getpid()), "kubescape")
-	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(parent)) })
+	// A directory of this test's own, so a fixture left by an earlier run
+	// that stopped before its cleanup is never reused or removed here.
+	base, err := os.MkdirTemp("/sys/fs/bpf", "ig-restartfence-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	parent := filepath.Join(base, "kubescape")
 	k := &kernelProvision{provisionFixture: newProvisionFixture(), parent: parent,
 		root: filepath.Join(parent, enrolledFenceDirectory), object: object}
 	k.env.bootID = func() (string, error) { return boot, nil }
@@ -209,9 +214,14 @@ func TestKernelNodeProvisionLifecycle(t *testing.T) {
 		t.Fatalf("reclaim did not create and enroll a fresh graph: %+v", second)
 	}
 
-	// A never-registered graph without a record is reclaimed and recreated.
+	// A never-registered graph without a record is reclaimed and recreated;
+	// after this boot's retired reclaim, only with a fresh opt-in.
 	k.records.enrollment = nil
 	out = k.provision(t, NodeProvisionRequest{})
+	if out.Outcome != NodeProvisionRefused || out.Reason != ReasonRetired || k.receipt(t) != second {
+		t.Fatalf("never-registered reclaim after a retired reclaim, no opt-in = %+v", out)
+	}
+	out = k.provision(t, NodeProvisionRequest{ReclaimRetired: true})
 	if out.Outcome != NodeProvisionCreated || out.Reclaimed == nil || out.Reclaimed.Kind != reclaimNeverRegistered ||
 		out.Reclaimed.Set != enrolledFenceDirectory {
 		t.Fatalf("never-registered reclaim = %+v", out)

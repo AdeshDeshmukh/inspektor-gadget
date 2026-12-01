@@ -16,8 +16,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// errNodeBootMismatch: the object's boot is not the running boot.
-var errNodeBootMismatch = errors.New("fence object boot does not match the running boot")
+// errNodeBootMismatch: the boot ID read when the fence input is prepared is
+// not the one the run started with (both are read at run time).
+var errNodeBootMismatch = errors.New("boot ID changed during provisioning")
 
 // kernelNodeGraph holds the enrolled graph's parent lock for one provisioning
 // run. Every graph mutation (Register, census, retirement) takes the same
@@ -40,7 +41,7 @@ func openKernelNodeGraph(root string, object []byte, boot string) (nodeGraphSess
 		return nil, err
 	}
 	if input.bootID != boot {
-		return nil, fmt.Errorf("%w: object boot %s, running boot %s", errNodeBootMismatch, input.bootID, boot)
+		return nil, fmt.Errorf("%w: fence input boot %s, provisioning boot %s", errNodeBootMismatch, input.bootID, boot)
 	}
 	parent, err := lockPinRootMode(root, true, enrolledPinProfile, true)
 	if err != nil {

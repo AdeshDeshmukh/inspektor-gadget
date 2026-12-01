@@ -176,7 +176,10 @@ func (r NodeRecords) readFile(dir int, name string) ([]byte, error) {
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil || !r.trusted(st, unix.S_IFREG) || st.Size <= 0 || st.Size > maxNodeRecord {
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, fmt.Errorf("%w: stat node record: %w", errEnrollment, err)
+	}
+	if !r.trusted(st, unix.S_IFREG) || st.Size <= 0 || st.Size > maxNodeRecord {
 		return nil, fmt.Errorf("%w: untrusted node record", errEnrollment)
 	}
 	value := make([]byte, maxNodeRecord+1)
@@ -277,7 +280,11 @@ func designatedEnrollmentWith(ctx context.Context, records NodeRecords, boot fun
 	if err != nil {
 		return StartupEnrollment{}, err
 	}
-	if managed, err := records.FleetManaged(); err != nil || managed {
+	managed, err := records.FleetManaged()
+	if err != nil {
+		return StartupEnrollment{}, fmt.Errorf("%w: check for a fleet enrollment beside the node-local one: %w", errEnrollment, err)
+	}
+	if managed {
 		return StartupEnrollment{}, fmt.Errorf("%w: node has both a node-local and a fleet enrollment", errEnrollment)
 	}
 	if err := ctx.Err(); err != nil {

@@ -37,6 +37,9 @@ type fakeNodeRecords struct {
 	// identical bytes are accepted again, different bytes are EEXIST.
 	evidence                 map[[32]byte][]byte
 	appearDuringConfirmation bool
+	// retiredMarked is the retired-reclaim marker of this boot.
+	retiredMarked          bool
+	markErr, markedReadErr error
 	// bootOverride is the kernel tests' real boot.
 	bootOverride string
 }
@@ -85,6 +88,23 @@ func (r *fakeNodeRecords) WriteOutcome(boot string, raw []byte) error {
 	}
 	r.outcomes = append(r.outcomes, o)
 	return nil
+}
+func (r *fakeNodeRecords) MarkRetiredReclaim(boot string) error {
+	*r.log = append(*r.log, "mark-retired")
+	if boot != r.boot() {
+		panic("marker for another boot")
+	}
+	if r.markErr != nil {
+		return r.markErr
+	}
+	r.retiredMarked = true
+	return nil
+}
+func (r *fakeNodeRecords) RetiredReclaimMarked(boot string) (bool, error) {
+	if boot != r.boot() {
+		panic("marker read for another boot")
+	}
+	return r.retiredMarked, r.markedReadErr
 }
 func (r *fakeNodeRecords) WriteReclaim(boot string, id [32]byte, raw []byte) error {
 	*r.log = append(*r.log, "write-reclaim")
@@ -453,7 +473,7 @@ func TestNodeProvisionReclaimsRetiredTombstoneInOrder(t *testing.T) {
 			if out.Outcome != NodeProvisionCreated || out.Reclaimed == nil {
 				t.Fatalf("outcome = %+v", out)
 			}
-			want := []string{"inspect-graph", "write-reclaim", "remove-record", "reclaim " + enrolledFenceDirectory, "create", "write-record"}
+			want := []string{"inspect-graph", "mark-retired", "write-reclaim", "remove-record", "reclaim " + enrolledFenceDirectory, "create", "write-record"}
 			if !withRecord {
 				want = slices.DeleteFunc(want, func(s string) bool { return s == "remove-record" })
 			}
@@ -481,7 +501,7 @@ func TestNodeProvisionReclaimStopsBeforeRemovalWhenEvidenceFails(t *testing.T) {
 	f.records.reclaimErr = errors.New("ENOSPC")
 	out := f.run(t, NodeProvisionRequest{ReclaimRetired: true})
 	requireRefused(t, out, ReasonReclaimFailed)
-	if !slices.Equal(f.log, []string{"inspect-graph", "write-reclaim"}) || f.records.enrollment == nil {
+	if !slices.Equal(f.log, []string{"inspect-graph", "mark-retired", "write-reclaim"}) || f.records.enrollment == nil {
 		t.Fatalf("removed something without evidence: %v", f.log)
 	}
 
@@ -531,6 +551,9 @@ func TestNodeProvisionReclaimsOnlyProvablyNeverRegisteredSets(t *testing.T) {
 				t.Fatalf("outcome = %+v", out)
 			}
 			want := []string{tc.first, "write-reclaim", "reclaim " + tc.set, "create", "write-record"}
+			if tc.kind == reclaimRetired {
+				want = slices.Insert(want, 1, "mark-retired")
+			}
 			if !slices.Equal(f.log, want) {
 				t.Fatalf("operations = %v, want %v", f.log, want)
 			}
@@ -602,7 +625,7 @@ func TestNodeProvisionResumesInterruptedReclaim(t *testing.T) {
 	f.records.enrollment = recordFor(old)
 	f.graph.reclaimErr = errors.New("interrupted")
 	requireRefused(t, f.run(t, NodeProvisionRequest{ReclaimRetired: true}), ReasonReclaimFailed)
-	if !slices.Equal(f.log, []string{"inspect-graph", "write-reclaim", "remove-record", "reclaim " + enrolledFenceDirectory}) ||
+	if !slices.Equal(f.log, []string{"inspect-graph", "mark-retired", "write-reclaim", "remove-record", "reclaim " + enrolledFenceDirectory}) ||
 		len(f.records.evidence) != 1 {
 		t.Fatalf("first run operations = %v, evidence %d", f.log, len(f.records.evidence))
 	}
@@ -613,7 +636,7 @@ func TestNodeProvisionResumesInterruptedReclaim(t *testing.T) {
 	if out.Outcome != NodeProvisionCreated || out.Reclaimed == nil || out.Reclaimed.Kind != reclaimRetired {
 		t.Fatalf("resumed reclaim = %+v", out)
 	}
-	if !slices.Equal(f.log, []string{"inspect-graph", "write-reclaim", "reclaim " + enrolledFenceDirectory, "create", "write-record"}) ||
+	if !slices.Equal(f.log, []string{"inspect-graph", "mark-retired", "write-reclaim", "reclaim " + enrolledFenceDirectory, "create", "write-record"}) ||
 		len(f.records.evidence) != 1 || len(f.records.reclaims) != 1 {
 		t.Fatalf("resumed operations = %v, evidence %d", f.log, len(f.records.evidence))
 	}
@@ -648,5 +671,109 @@ func TestNodeProvisionUntrustedRecordRefusedUnderLock(t *testing.T) {
 	requireRefused(t, out, ReasonRecordUntrusted)
 	if !out.Recorded || !f.opened || len(f.log) != 0 {
 		t.Fatalf("untrusted record: recorded %v opened %v operations %v", out.Recorded, f.opened, f.log)
+	}
+}
+
+// A retired reclaim interrupted after the proof maps went (or after the set
+// went, before the create) leaves nothing that reads as retired. The marker
+// written before the first removal keeps the caller's opt-in required for the
+// rest of the boot; ordinary first-time creation never needs it.
+func TestNodeProvisionRetiredReclaimKeepsOptInAcrossInterruptions(t *testing.T) {
+	pending := enrolledFenceDirectory + "_tmp"
+	reset := func(f *provisionFixture) {
+		f.records.outcomes, f.log, f.graph.closed, f.opened = nil, nil, false, false
+	}
+
+	f := newProvisionFixture()
+	old := provisionReceipt(0x60)
+	f.graph.names = []string{enrolledFenceDirectory}
+	f.graph.graph = nodeGraphView{receipt: old, state: retired, links: true, complete: true}
+	f.records.enrollment = recordFor(old)
+	f.graph.reclaimErr = errors.New("interrupted")
+	requireRefused(t, f.run(t, NodeProvisionRequest{ReclaimRetired: true}), ReasonReclaimFailed)
+	if !f.records.retiredMarked {
+		t.Fatal("retired reclaim started without its marker")
+	}
+
+	// What the interruption left: a pending set whose state, owner and
+	// census pins are gone, which alone would prove never-registered.
+	f.graph.reclaimErr = nil
+	f.graph.names, f.graph.pending = []string{pending}, nodeGraphView{}
+	reset(f)
+	out := f.run(t, NodeProvisionRequest{})
+	requireRefused(t, out, ReasonRetired)
+	if !errors.Is(out.Err(), ErrRetired) || !slices.Equal(f.log, []string{"inspect-pending"}) {
+		t.Fatalf("pending set after a retired reclaim, no opt-in: %v (%v)", f.log, out.Err())
+	}
+
+	// The same with nothing left (removal finished, the create did not).
+	f.graph.names = nil
+	reset(f)
+	requireRefused(t, f.run(t, NodeProvisionRequest{}), ReasonRetired)
+	if len(f.log) != 0 {
+		t.Fatalf("created after a retired reclaim without opt-in: %v", f.log)
+	}
+
+	// A never-registered published graph later this boot needs it too.
+	f.graph.names = []string{enrolledFenceDirectory}
+	f.graph.graph = nodeGraphView{receipt: provisionReceipt(0x61), links: true, complete: true}
+	reset(f)
+	requireRefused(t, f.run(t, NodeProvisionRequest{}), ReasonRetired)
+	if !slices.Equal(f.log, []string{"inspect-graph"}) {
+		t.Fatalf("reclaimed after a retired reclaim without opt-in: %v", f.log)
+	}
+
+	// A fresh opt-in completes it.
+	f.graph.names, f.graph.pending = []string{pending}, nodeGraphView{}
+	reset(f)
+	out = f.run(t, NodeProvisionRequest{ReclaimRetired: true})
+	if out.Outcome != NodeProvisionCreated || out.Reclaimed == nil || out.Reclaimed.Set != pending {
+		t.Fatalf("opted-in resume = %+v", out)
+	}
+
+	// An unreadable marker is never taken as absent; a failed marker write
+	// stops the reclaim before its evidence and any removal.
+	f = newProvisionFixture()
+	f.records.markedReadErr = errors.New("EIO")
+	requireRefused(t, f.run(t, NodeProvisionRequest{}), ReasonRecordUntrusted)
+	if len(f.log) != 0 {
+		t.Fatalf("operations with an unreadable marker = %v", f.log)
+	}
+	f = newProvisionFixture()
+	f.graph.names = []string{enrolledFenceDirectory}
+	f.graph.graph = nodeGraphView{receipt: old, state: retired, links: true, complete: true}
+	f.records.markErr = errors.New("ENOSPC")
+	requireRefused(t, f.run(t, NodeProvisionRequest{ReclaimRetired: true}), ReasonReclaimFailed)
+	if !slices.Equal(f.log, []string{"inspect-graph", "mark-retired"}) {
+		t.Fatalf("operations after a failed marker write = %v", f.log)
+	}
+}
+
+// An expired run is refused "canceled", not "invalid-request", and removes
+// nothing once its context is done, even after the graph was inspected.
+func TestNodeProvisionCanceledRemovesNothing(t *testing.T) {
+	f := newProvisionFixture()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	out := runNodeProvision(ctx, NodeProvisionRequest{}, f.env)
+	requireRefused(t, out, ReasonCanceled)
+	if f.opened || len(f.log) != 0 {
+		t.Fatalf("cancelled run touched the graph: %v", f.log)
+	}
+
+	f = newProvisionFixture()
+	f.graph.names = []string{enrolledFenceDirectory}
+	f.graph.graph = nodeGraphView{receipt: provisionReceipt(0x70), state: retired, links: true, complete: true}
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	open := f.env.open
+	f.env.open = func(object []byte, boot string) (nodeGraphSession, error) {
+		cancel()
+		return open(object, boot)
+	}
+	out = runNodeProvision(ctx, NodeProvisionRequest{ReclaimRetired: true}, f.env)
+	requireRefused(t, out, ReasonCanceled)
+	if !slices.Equal(f.log, []string{"inspect-graph"}) || f.records.retiredMarked || !f.graph.closed {
+		t.Fatalf("operations after cancellation = %v (marked %v)", f.log, f.records.retiredMarked)
 	}
 }

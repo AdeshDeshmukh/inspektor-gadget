@@ -17,6 +17,8 @@ import (
 
 func nodeOutcomeName(boot string) string { return "outcome-" + boot + ".json" }
 
+func nodeRetiredReclaimName(boot string) string { return "retired-reclaim-" + boot }
+
 func nodeReclaimName(boot string, birth [32]byte) string {
 	return "reclaimed-" + boot + "-" + hex.EncodeToString(birth[:]) + ".json"
 }
@@ -91,6 +93,52 @@ func (r NodeRecords) WriteReclaim(boot string, birth [32]byte, raw []byte) error
 	return nil
 }
 
+// MarkRetiredReclaim records, before a retired reclaim removes anything, that
+// this boot had a retired graph reclaimed. The marker is never removed this
+// boot: an interrupted reclaim can leave a set (or nothing) that no longer
+// shows it was retired, and the marker keeps the caller's opt-in required.
+// An existing trusted marker is accepted.
+func (r NodeRecords) MarkRetiredReclaim(boot string) error {
+	if !canonicalBootID(boot) {
+		return errNode
+	}
+	name := nodeRetiredReclaimName(boot)
+	err := r.publish(name, []byte(boot+"\n"), false)
+	if !errors.Is(err, unix.EEXIST) {
+		return err
+	}
+	if present, readErr := r.retiredReclaimMarker(name); readErr != nil || !present {
+		return errors.Join(err, readErr)
+	}
+	return nil
+}
+
+// RetiredReclaimMarked reports whether MarkRetiredReclaim ran this boot.
+func (r NodeRecords) RetiredReclaimMarked(boot string) (bool, error) {
+	if !canonicalBootID(boot) {
+		return false, errNode
+	}
+	return r.retiredReclaimMarker(nodeRetiredReclaimName(boot))
+}
+
+// retiredReclaimMarker reads the trusted marker; only a missing marker (or
+// record directory) is absent.
+func (r NodeRecords) retiredReclaimMarker(name string) (bool, error) {
+	dir, err := r.openDir(false)
+	if errors.Is(err, ErrNodeEnrollmentAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer unix.Close(dir)
+	_, err = r.readFile(dir, name)
+	if errors.Is(err, ErrNodeEnrollmentAbsent) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // sameFile reports whether the trusted file name holds exactly raw.
 func (r NodeRecords) sameFile(name string, raw []byte) (bool, error) {
 	dir, err := r.openDir(false)
@@ -104,7 +152,10 @@ func (r NodeRecords) sameFile(name string, raw []byte) (bool, error) {
 	}
 	defer unix.Close(fd)
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil || !r.trusted(st, unix.S_IFREG) {
+	if err := unix.Fstat(fd, &st); err != nil {
+		return false, fmt.Errorf("%w: stat node record %q: %w", errEnrollment, name, err)
+	}
+	if !r.trusted(st, unix.S_IFREG) {
 		return false, fmt.Errorf("%w: untrusted node record %q", errEnrollment, name)
 	}
 	if st.Size != int64(len(raw)) {

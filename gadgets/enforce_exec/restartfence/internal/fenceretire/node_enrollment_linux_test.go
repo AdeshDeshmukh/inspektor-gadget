@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 const testNodeBoot = "903609d8-c786-407b-bcdf-6c00cb064325"
@@ -249,6 +251,19 @@ func TestDesignatedEnrollmentPrefersNodeRecordAndFallsBackOnlyOnAbsence(t *testi
 			return fleetResult, nil
 		}); !errors.Is(err, errEnrollment) {
 			t.Fatalf("node with both enrollments accepted: %v", err)
+		}
+	})
+	t.Run("failed fleet lookup is reported, not taken for both", func(t *testing.T) {
+		records, _ := testNodeRecords(t, 0o755, 0o400, raw)
+		// A regular file where the fleet path needs a directory: ENOTDIR.
+		if err := os.WriteFile(filepath.Join(records.base, "etc"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := designatedEnrollmentWith(context.Background(), records, boot, func(context.Context) (StartupEnrollment, error) {
+			return fleetResult, nil
+		})
+		if !errors.Is(err, errEnrollment) || !errors.Is(err, unix.ENOTDIR) || strings.Contains(err.Error(), "both") {
+			t.Fatalf("failed fleet lookup = %v", err)
 		}
 	})
 	t.Run("untrusted record never falls through", func(t *testing.T) {

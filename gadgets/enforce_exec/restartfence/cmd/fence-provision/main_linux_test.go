@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/inspektor-gadget/inspektor-gadget/gadgets/enforce_exec/restartfence"
@@ -59,5 +61,19 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 		if code := run(args, &bytes.Buffer{}, &bytes.Buffer{}, never); code != 2 {
 			t.Fatalf("%v: exit code %d", args, code)
 		}
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
+
+func TestUnprintableOutcomeExitsThree(t *testing.T) {
+	var diag bytes.Buffer
+	code := run(nil, failingWriter{}, &diag, func(context.Context, restartfence.NodeProvisionRequest) restartfence.NodeProvisionOutcome {
+		return restartfence.NodeProvisionOutcome{Outcome: restartfence.NodeProvisionRefused, Reason: restartfence.ReasonNotRoot}
+	})
+	if code != 3 || !strings.Contains(diag.String(), "could not print") {
+		t.Fatalf("unprintable outcome: exit code %d (%s)", code, diag.String())
 	}
 }

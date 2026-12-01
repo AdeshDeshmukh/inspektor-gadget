@@ -5,8 +5,9 @@
 
 // Command fence-provision is the node-local, per-boot fence provisioner.
 // node-agent runs it as a child process before opening the designated fence.
-// It prints the outcome as one JSON line and exits 0 for every outcome,
-// including a refusal: the caller decides. It exits 2 only for a usage error.
+// It prints the outcome as one JSON line and exits 0 for every printed
+// outcome, including a refusal: the caller decides. It exits 2 for a usage
+// error and 3 when the outcome could not be printed.
 package main
 
 import (
@@ -51,6 +52,7 @@ func run(args []string, out, diag io.Writer, provision func(context.Context, res
 	outcome := provision(ctx, req)
 	if err := json.NewEncoder(out).Encode(outcome); err != nil {
 		fmt.Fprintln(diag, "could not print the provisioning outcome:", err)
+		return 3
 	}
 	return 0
 }
