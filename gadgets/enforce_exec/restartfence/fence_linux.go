@@ -400,27 +400,7 @@ func checkCgroupV2() error {
 func (f *Fence) Snapshot() (Snapshot, error) {
 	result := Snapshot{PerCgroup: make(map[uint64]Totals)}
 	err := f.locked(func(p *pinnedFence) error {
-		nCPU, err := ebpf.PossibleCPU()
-		if err != nil {
-			return err
-		}
-		// Read-only, approximate across CPUs. Never clear the kernel's copy.
-		var cgroupID uint64
-		counts := make([]Totals, nCPU)
-		it := p.maps["fence_counts"].Iterate()
-		for it.Next(&cgroupID, &counts) {
-			var sum Totals
-			for _, cpu := range counts {
-				sum.Denied += cpu.Denied
-				sum.Audit += cpu.Audit
-				sum.Lost += cpu.Lost
-				sum.OutageDenied += cpu.OutageDenied
-				sum.OutageAudit += cpu.OutageAudit
-				sum.OutageLost += cpu.OutageLost
-			}
-			result.PerCgroup[cgroupID] = sum
-		}
-		if err := it.Err(); err != nil {
+		if err := readFenceCounts(p, result.PerCgroup); err != nil {
 			return err
 		}
 		id, err := readOwner(p)
@@ -445,6 +425,31 @@ func (f *Fence) Snapshot() (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	return result, nil
+}
+
+// readFenceCounts sums the per-CPU counters into out. Read-only and
+// approximate across CPUs; it never clears the kernel's copy.
+func readFenceCounts(p *pinnedFence, out map[uint64]Totals) error {
+	nCPU, err := ebpf.PossibleCPU()
+	if err != nil {
+		return err
+	}
+	var cgroupID uint64
+	counts := make([]Totals, nCPU)
+	it := p.maps["fence_counts"].Iterate()
+	for it.Next(&cgroupID, &counts) {
+		var sum Totals
+		for _, cpu := range counts {
+			sum.Denied += cpu.Denied
+			sum.Audit += cpu.Audit
+			sum.Lost += cpu.Lost
+			sum.OutageDenied += cpu.OutageDenied
+			sum.OutageAudit += cpu.OutageAudit
+			sum.OutageLost += cpu.OutageLost
+		}
+		out[cgroupID] = sum
+	}
+	return it.Err()
 }
 
 // OpenEvents opens the cumulative pinned event stream. The caller owns the

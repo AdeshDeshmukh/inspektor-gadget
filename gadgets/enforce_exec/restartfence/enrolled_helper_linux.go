@@ -14,8 +14,11 @@ import (
 
 const enrolledHelperRoot = EnrolledGraphRoot
 
-// OpenDesignated opens only the independently enrolled existing graph. It
-// never creates pins, registers an owner, or consults the uninstall API.
+// OpenDesignated opens only the existing enrolled graph at EnrolledGraphRoot.
+// It never creates pins, registers an owner, or consults the uninstall API.
+// The enrollment is this boot's node-local record (written by the node-local
+// provisioner, ProvisionNodeLocal) or, when the node has none, the fleet-wide
+// qualification enrollment; a node with both is refused.
 //
 // Errors never mean "unfenced is safe" by themselves. A caller may run its
 // product engine without the fence only on these classified errors:
@@ -31,7 +34,7 @@ func OpenDesignated(ctx context.Context) (*Fence, error) {
 		return nil, err
 	}
 	return openEnrolledStartup(ctx, enrolledHelperRoot, object, func(ctx context.Context) (startupEnrollment, error) {
-		got, err := fenceretire.ReadStartupEnrollment(ctx)
+		got, err := fenceretire.ReadDesignatedEnrollment(ctx)
 		if err != nil {
 			return startupEnrollment{}, err
 		}

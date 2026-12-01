@@ -61,11 +61,12 @@ last issued incarnation before adoption.
 `Lift` is reserved for an explicitly authorized Helm pre-delete hook.
 It latches retirement in the pinned state even if the running agent still
 has open link FDs; the normal start/restart path cannot undo that decision.
-The retired graph stays pinned as a tombstone. A subsequent installation
-needs an explicit, separate retired-graph recovery procedure; normal
-`Open` never treats retirement as permission to replace a pin set. Manual
-removal (see "Emergency removal (break-glass)") clears the tombstone but does
-not restore exec enforcement; re-provisioning is not productized (F3 known limitation).
+The retired graph stays pinned as a tombstone. Normal `Open` and the
+designated start never treat retirement as permission to replace a pin set.
+Only the node-local provisioner removes a tombstone, and only when its caller
+asks for it (see "Node-local provisioning"); manual removal (see "Emergency
+removal (break-glass)") also clears it. Either way, enforcement returns only
+with a fresh graph that the provisioner creates and records for this boot.
 
 Retirement is never rolled back. `RetireDesignatedByOwner` returns a receipt
 only when the retirement value was written and read back. An error does not
@@ -86,6 +87,65 @@ binds the enrollment's release revision (`internal/fenceretire/intent_linux.go`)
 so it refuses after any `helm upgrade`, and the successor-selector publisher
 (the `fence_selector_publisher` tag) is not linked into node-agent. Neither
 is a supported uninstall path.
+
+## Node-local provisioning
+
+The designated build's graph (`EnrolledGraphRoot`,
+`/sys/fs/bpf/kubescape/fence-v3-enrolled-v1`) is created on each node, once
+per boot, by `ProvisionNodeLocal` (command `cmd/fence-provision`, tags
+`fence_retirement_helper,fence_retirement_provisioner`). node-agent runs it as
+a separate child process before `OpenDesignated`, so the creation code is not
+linked into the serving binary. It takes no root, object, boot or authority
+from its caller: it derives the boot ID from `/proc` and uses the embedded
+object. Node, namespace and release are diagnostics only.
+
+Each run, in this order:
+
+1. Checks root, reads the boot ID and prepares the record directory
+   `/run/kubescape/fence-enrollment-v1/` (host tmpfs; created 0700 if
+   missing; every component owned by root and not group/other writable).
+2. Checks the node before creating anything under bpffs: the embedded object
+   for the architecture, BPF LSM in the active LSM list (`$HOST_ROOT` first,
+   then `/sys/kernel/security/lsm`), cgroup v2. A node with the fleet-wide
+   qualification enrollment (`/etc/kubescape/fence-retirement`) is refused.
+3. Creates the bpffs parent `/sys/fs/bpf/kubescape` if it is missing (only on
+   bpffs, 0700, owned by root; an existing parent must already be that) and
+   takes its lock without waiting.
+4. Decides under the lock:
+
+| Found | Outcome |
+|---|---|
+| No `fence-*` entry and no record for this boot | Creates the pristine graph (absence checked before and after a record recheck), then writes `enrollment-<boot>.json` (format 3, 0400, never replaced). `created`. |
+| The graph and a record naming it, not retired | `no-op`. A registered, armed or live graph is never changed. |
+| A retired graph (state read back as retired) | Refused `retired`, unless the caller passes `ReclaimRetired`: then the counters and graph identity are written to `reclaimed-<boot>-<birth>.json` first, the record is removed, then the graph, and a fresh graph is created and recorded. |
+| A graph without a record that never registered (last issued incarnation 0, no live owner, empty census) | Reclaimed the same way (no record to remove), then created. |
+| A graph without a record that has registered | Refused `graph-without-record`; reboot required. |
+| `fence-v3-enrolled-v1_tmp` (pending set) | Reclaimed only if it holds nothing but this object's pins and its state, owner and census maps prove it never registered (or it is retired and the caller passes `ReclaimRetired`); a link pin without those maps is not provable. Otherwise refused `pending-set`; reboot required. |
+| A graph that does not open with this object, boot and manifest | Refused `unadoptable-graph` (for example a different fence object after an upgrade). |
+| Any other `fence-*` entry, a record without a graph, or a record naming another graph | Refused (`foreign-entry`, `stale-record`, `record-mismatch`). |
+
+A reclaim first renames a published graph to the pending name, then removes
+link pins before map pins, so an interrupted reclaim leaves a pending set that
+the next run can still prove and remove. A graph created without its record
+(a failed record write) has never registered and is reclaimed by the next run.
+
+Every run writes its outcome (`created`, `no-op` or `refused` with a typed
+reason) to `outcome-<boot>.json` in the record directory and prints it on
+stdout. The command exits 0 for every outcome; only a usage error exits 2.
+A refusal never blocks node-agent: it decides from the outcome and from
+`OpenDesignated`'s classified error.
+
+`ReclaimRetired` is the caller's decision. A tombstone exists so that a start
+racing an uninstall cannot install a replacement: a fresh graph adopted by an
+agent that is then deleted is armed with no owner and keeps Strict pods
+fenced. The caller passes it only when it knows that no uninstall of its
+release is in progress.
+
+`OpenDesignated` and `RetireDesignatedByOwner` read this boot's record and,
+only when there is none, the fleet-wide qualification enrollment; a node with
+both is refused. The record is checked for owner root and no group/other
+write, not for an exact mode. It is defense in depth, not a boundary against
+a root process on the node.
 
 ## Emergency removal (break-glass)
 
@@ -113,10 +173,9 @@ keep node-agent off the node first, is in node-agent's
 links resolve once the respective changes merge. This section states what
 each kernel-side action does.
 
-**Known limitation (F3):** after break-glass or retirement, the node runs
-without exec enforcement until a new fence graph is provisioned and enrolled.
-For exec policies node-agent reports this as `ExecFenceAdoptionRefused`.
-Re-provisioning is not productized.
+After break-glass or retirement the node runs without exec enforcement
+until node-local provisioning creates and records a fresh graph (see
+"Re-enabling").
 
 **What keeps the guard on.** The verdict comes only from the pinned maps; no
 userspace process is on the exec path. The LSM program stays attached while
@@ -136,7 +195,7 @@ trade-off, and the one exception to "Audit is never blocked".
 
 | Action | Effect on the node |
 |---|---|
-| Reboot | bpffs pins do not survive, so the graph is gone. A designated start opens only an existing enrolled graph: it never creates one, and its startup enrollment is bound to the old boot ID. It refuses, and node-agent starts no product exec engine. |
+| Reboot | bpffs pins and the `/run` records do not survive, so the graph is gone. A designated start opens only an existing enrolled graph: it never creates one. The node-local provisioner creates a fresh graph and record for the new boot when node-agent next starts. |
 | Write the retirement value (`2^64-1`) to `map_fence_state` | From the next exec on, `fence_exec` returns the earlier LSM result for every exec, even while other processes hold link descriptors. `Open`, `Register` and the designated start refuse with `ErrRetired`. This is the same kernel state `Lift` writes, but without the hook's authorization. The graph stays attached and pinned as a tombstone. |
 | Remove the whole pin directory once no process holds a fence link descriptor | The last link reference is dropped and the programs detach. This is kernel link semantics, not yet verified on the target kernels. Removing a pin is a file operation on bpffs, and detaching a link needs no BPF-object permission, so an LSM that may block the retirement write can still allow this. |
 | Remove only some pins | Depends on which pins. Removing only map pins does not detach anything: the programs keep their maps, so the LSM keeps denying, and the easy way to retire the graph is gone. Removing `link_fence_exec` when no process holds a descriptor of that link drops its last reference: the exec guard detaches although other pins remain. Any link pin left behind keeps its program attached. So an incomplete directory proves nothing about enforcement either way: check the links and `map_fence_state`. A leftover directory blocks later opens: an incomplete set is refused as `incomplete/extra fence pins (retained)`, and any other `fence-*` sibling (including `*_tmp`) as `unreconciled fence ABI or pending set`. |
@@ -211,6 +270,9 @@ legacy `Open` uses `/sys/fs/bpf/kubescape/fence-v3`.
 4. Check that a formerly denied exec in a Strict pod now succeeds.
 5. `rm -r` **every** `fence-*` entry, including `*_tmp`, older versions, and
    any whose retirement failed. Keep the parent `/sys/fs/bpf/kubescape`.
+   Also remove this boot's record,
+   `/run/kubescape/fence-enrollment-v1/enrollment-<boot_id>.json`: a record
+   without a graph makes the next provisioning refuse (`stale-record`).
 6. Remove node-agent's section sets (see node-agent's document), and delete
    this node's `SandboxPolicyNodeStatus` objects. Their last report can say
    that the fence is armed.
@@ -277,18 +339,23 @@ legacy `Open` uses `/sys/fs/bpf/kubescape/fence-v3`.
      bpffs-mount checks as for a link above; the leftover map still denies
      nothing, so a later reboot is enough.
 
-**Re-enabling.** There is no automatic recovery. The designated start refuses
-in each of these cases, and it never creates pins:
+**Re-enabling.** The designated start never creates pins. It refuses while
+the graph is absent, retired, from another boot, without a record for this
+boot, or while any other `fence-*` entry is left over. Enforcement returns
+when node-local provisioning (see "Node-local provisioning") creates and
+records a pristine graph for the current boot and node-agent is restarted:
 
-- the graph is absent;
-- the graph is retired;
-- the graph is from another boot;
-- a `fence-*` entry is left over.
+- after a reboot, the next node-agent start provisions;
+- after manual removal of every `fence-*` entry **and** this boot's record
+  (step 5), the next node-agent start provisions;
+- a retired tombstone left by `Lift`, the owner path or step 3 is removed by
+  the provisioner only when its caller passes `ReclaimRetired`; it dumps the
+  counters first. Without that, reboot or remove it by hand;
+- a leftover pending set or record-less graph is removed only with the proof
+  that it never registered; otherwise reboot.
 
-Manual removal, or a reboot, clears a retired tombstone, whether `Lift` or
-step 3 left it. It does **not** restore exec enforcement. That needs a
-pristine graph for the current boot plus a fresh enrollment, which is the
-known limitation above.
+A provisioned graph does not lift the decision of a running agent that
+already refused: it must restart to adopt the graph.
 
 **What is lost.** All restart protection on the node, and the pinned
 counters and events, so dump the counters first (step 2). No status may
@@ -346,12 +413,17 @@ The build is separate from, and does not rotate, the product object's pins.
 Non-AMD64 embedded use is currently refused.
 
 The enrolled-graph and retirement code (`internal/fenceretire`, the
-`enrolled_*` and `selector_*` files and the `cmd/fence-*` commands) builds only
-with Go 1.27 or newer and the `fence_retirement_helper` tag (plus
-`fence_retirement_provisioner` or `fence_selector_publisher` where noted). The
+`enrolled_*`, `node_provision_*` and `selector_*` files and the `cmd/fence-*`
+commands) builds only with Go 1.27 or newer and the `fence_retirement_helper`
+tag (plus `fence_retirement_provisioner` or `fence_selector_publisher` where
+noted; `cmd/fence-provision` needs `fence_retirement_provisioner`). The
 repository's CI builds with Go 1.26 and no tags, so it does not build or test
 that code; run `go test -tags fence_retirement_helper ./gadgets/enforce_exec/restartfence/...`
-(and the other tag sets) with Go 1.27 or newer.
+(and the other tag sets) with Go 1.27 or newer. The node-provisioning kernel
+tests load and attach the real fence below a private bpffs directory; they run
+only with `IG_RESTARTFENCE_KERNEL_TEST=1` as root on a BPF LSM host, for
+example
+`go test -exec "sudo env IG_RESTARTFENCE_KERNEL_TEST=1" -tags fence_retirement_helper,fence_retirement_provisioner -run Kernel ./gadgets/enforce_exec/restartfence/`.
 
 The VM oracle under `qualification/` uses an independently selective
 fixture backend, not the actual node-agent. It does not qualify product

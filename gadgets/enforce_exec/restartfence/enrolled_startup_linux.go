@@ -77,9 +77,25 @@ func provisionPristineEnrolledGraph(ctx context.Context, root string, object []b
 	if err != nil {
 		return enrolledGraphReceipt{}, err
 	}
+	defer func() {
+		err = errors.Join(err, unlockPinRoot(parent))
+		if err != nil {
+			receipt = enrolledGraphReceipt{}
+		}
+	}()
+	return createPristineEnrolledGraphLocked(ctx, parent, root, input, confirm)
+}
+
+// The caller holds the parent lock and has checked the target boot and
+// object against input. Absence is checked before and after confirm; the new
+// graph's descriptors are closed before returning, its pins stay.
+func createPristineEnrolledGraphLocked(ctx context.Context, parent *os.File, root string, input fenceInput, confirm func() error) (receipt enrolledGraphReceipt, err error) {
+	if ctx == nil || parent == nil || confirm == nil {
+		return enrolledGraphReceipt{}, errEnrolledGraphIdentity
+	}
 	var p *pinnedFence
 	defer func() {
-		err = errors.Join(err, p.Close(), unlockPinRoot(parent))
+		err = errors.Join(err, p.Close())
 		if err != nil {
 			receipt = enrolledGraphReceipt{}
 		}
