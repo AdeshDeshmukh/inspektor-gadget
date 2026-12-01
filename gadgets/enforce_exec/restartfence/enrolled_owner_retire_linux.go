@@ -33,6 +33,12 @@ type RetirementReceipt struct {
 // authorized uninstall request. recheck runs under the graph lock immediately
 // before the write; any error refuses. Errors never attest retirement.
 //
+// The retirement write is not rolled back. An error before the write leaves
+// the fence armed; an error after it (readback, close, unlock) leaves the
+// state unknown: the fence may already have stopped enforcing. An error
+// therefore never proves that protection is still armed; callers must read
+// the state back.
+//
 // It checks only the local enrollment: that the graph is the one this node's
 // startup enrollment names. It does not authorize the uninstall itself; that
 // authorization is entirely the caller's recheck.
