@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	fencePinFormat    = 1
+	fencePinFormat    = 3
 	fenceManifestSize = 16384
-	fenceDirectory    = "fence-v1"
+	fenceDirectory    = "fence-v3"
 )
 
 // pinnedFence owns only descriptors. Close NEVER removes a pin, including after
@@ -36,6 +36,9 @@ type pinnedFence struct {
 	links    map[string]link.Link
 	dir      *os.File
 	manifest *ebpf.Map
+	profile  pinProfile
+	birth    graphGeneration
+	receipt  enrolledGraphReceipt
 }
 
 func (p *pinnedFence) Close() error {
@@ -161,14 +164,8 @@ func openPinsMode(root string, object []byte, allowCreate bool) (_ *pinnedFence,
 		return nil, err
 	}
 	defer unlockPinRoot(parent)
-	entries, err := os.ReadDir(procDirectory(parent))
-	if err != nil {
+	if err := checkFenceSiblings(parent); err != nil {
 		return nil, err
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "fence-") && e.Name() != fenceDirectory {
-			return nil, fmt.Errorf("unreconciled fence ABI or pending set %q (retained)", e.Name())
-		}
 	}
 	fd, err := unix.Openat(int(parent.Fd()), fenceDirectory, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err == nil {
@@ -233,15 +230,27 @@ func openPinsMode(root string, object []byte, allowCreate bool) (_ *pinnedFence,
 // For operations on an already opened graph, check that its directory inode is
 // still the published root while holding this lock before any mutation.
 func lockPinRoot(root string) (*os.File, error) {
-	parent, err := fenceParent(root)
+	return lockPinRootMode(root, true, legacyPinProfile, false)
+}
+
+func lockPinRootMode(root string, allowCreate bool, profile pinProfile, nonblocking bool) (*os.File, error) {
+	parent, err := fenceParentMode(root, allowCreate, profile)
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(parent.Fd()), unix.LOCK_EX); err != nil {
+	if err := flockPinParent(parent, nonblocking); err != nil {
 		parent.Close()
 		return nil, fmt.Errorf("lock fence parent: %w", err)
 	}
 	return parent, nil
+}
+
+func flockPinParent(parent *os.File, nonblocking bool) error {
+	flags := unix.LOCK_EX
+	if nonblocking {
+		flags |= unix.LOCK_NB
+	}
+	return unix.Flock(int(parent.Fd()), flags)
 }
 
 func unlockPinRoot(parent *os.File) error {
@@ -256,17 +265,30 @@ func checkPublishedFence(parent *os.File, p *pinnedFence) error {
 	if p == nil || p.dir == nil {
 		return fmt.Errorf("closed fence pins")
 	}
+	directory := p.profile.directory()
+	if directory == "" || p.profile == enrolledPinProfile && !p.hasEnrolledReceipt() {
+		return fmt.Errorf("invalid held fence pin profile or graph identity")
+	}
+	if err := checkFenceSiblingsForDirectory(parent, directory); err != nil {
+		return err
+	}
 	var opened, published unix.Stat_t
 	if err := unix.Fstat(int(p.dir.Fd()), &opened); err != nil {
 		return err
 	}
-	if err := unix.Fstatat(int(parent.Fd()), fenceDirectory, &published, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := unix.Fstatat(int(parent.Fd()), directory, &published, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
 	}
 	if opened.Dev != published.Dev || opened.Ino != published.Ino || published.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return fmt.Errorf("published fence directory changed")
 	}
 	return validateFenceDirectory(int(p.dir.Fd()), true)
+}
+
+// Caller holds the parent lock. Unknown versions and unfinished sets are
+// retained; neither opening nor subsequent mutations may ignore a sibling.
+func checkFenceSiblings(parent *os.File) error {
+	return checkFenceSiblingsForDirectory(parent, fenceDirectory)
 }
 
 func procDirectory(f *os.File) string             { return fmt.Sprintf("/proc/self/fd/%d", f.Fd()) }
@@ -300,8 +322,8 @@ func validateFenceSpec(s *ebpf.CollectionSpec) error {
 		"fence_state":   {Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 1},
 		"fence_owner":   {Type: ebpf.Hash, KeySize: 4, ValueSize: 24, MaxEntries: 1},
 		"fence_nonce":   {Type: ebpf.Hash, KeySize: 4, ValueSize: 24, MaxEntries: 1},
-		"fence_cgroups": {Type: ebpf.Hash, KeySize: 8, ValueSize: 32, MaxEntries: 4096},
-		"fence_counts":  {Type: ebpf.PerCPUHash, KeySize: 8, ValueSize: 24, MaxEntries: 4097},
+		"fence_cgroups": {Type: ebpf.Hash, KeySize: 8, ValueSize: 8256, MaxEntries: 4096, Flags: unix.BPF_F_NO_PREALLOC},
+		"fence_counts":  {Type: ebpf.PerCPUHash, KeySize: 8, ValueSize: 48, MaxEntries: 4097},
 		"fence_events":  {Type: ebpf.RingBuf, KeySize: 0, ValueSize: 0, MaxEntries: 1048576},
 	}
 	sections := map[string]bool{}
@@ -328,19 +350,90 @@ func validateFenceSpec(s *ebpf.CollectionSpec) error {
 	}
 	for name, m := range s.Maps {
 		want, known := expectedMaps[name]
-		if !known || !fenceSafeName(name) || m == nil || m.Pinning != ebpf.PinNone || m.InnerMap != nil || len(m.Contents) != 0 || m.Flags != 0 ||
+		if !known || !fenceSafeName(name) || m == nil || m.Pinning != ebpf.PinNone || m.InnerMap != nil || len(m.Contents) != 0 || m.Flags != want.Flags ||
 			m.Type != want.Type || m.KeySize != want.KeySize || m.ValueSize != want.ValueSize || m.MaxEntries != want.MaxEntries {
 			return fmt.Errorf("invalid/nonempty fence map %q", name)
 		}
 	}
+	if err := validateFencePodSchema(s.Maps["fence_cgroups"].Key, s.Maps["fence_cgroups"].Value); err != nil {
+		return err
+	}
 	return nil
+}
+
+// fencePodSchema spells out the semantic v3 layout. Geometry alone cannot
+// distinguish the same-sized v2 row with formerly reserved accounting words.
+func fencePodSchema() *btf.Struct {
+	u64 := &btf.Int{Size: 8, Encoding: btf.Unsigned}
+	u32 := &btf.Int{Size: 4, Encoding: btf.Unsigned}
+	field := func(name string, offset uint32, typ btf.Type) btf.Member {
+		return btf.Member{Name: name, Offset: btf.Bits(offset * 8), Type: typ}
+	}
+	child := &btf.Struct{Name: "fence_child", Size: 64, Members: []btf.Member{
+		field("cgroup_id", 0, u64), field("binding_identity", 8, u64),
+		field("exec_owner", 16, u64), field("exec_generation", 24, u64),
+		field("strict_sections", 32, u32), field("audit_sections", 36, u32),
+		field("off_sections", 40, u32), field("bound_sections", 44, u32),
+		field("accounted_incarnation", 48, u64),
+		field("reserved64", 56, &btf.Array{Type: u64, Nelems: 1}),
+	}}
+	return &btf.Struct{Name: "fence_binding", Size: 8256, Members: []btf.Member{
+		field("pod_uid_hash", 0, u64), field("revision", 8, u64),
+		field("strict_sections", 16, u32), field("audit_sections", 20, u32),
+		field("child_count", 24, u32), field("flags", 28, u32),
+		field("fallback_accounted_incarnation", 32, u64),
+		field("reserved64", 40, &btf.Array{Type: u64, Nelems: 3}),
+		field("children", 64, &btf.Array{Type: child, Nelems: MaxPodMembers}),
+	}}
+}
+
+func validateFencePodSchema(key, value btf.Type) error {
+	if !sameFenceBTFShape(key, &btf.Int{Size: 8, Encoding: btf.Unsigned}) ||
+		!sameFenceBTFShape(value, fencePodSchema()) {
+		return fmt.Errorf("fence ELF lacks the exact v3 pod accounting schema")
+	}
+	return nil
+}
+
+// Recursion follows only the fixed expected schema, so hostile BTF cycles
+// cannot make this check unbounded. Typedef/qualifier names carry no ABI weight.
+func sameFenceBTFShape(actual, expected btf.Type) bool {
+	if actual == nil {
+		return false
+	}
+	actual = btf.UnderlyingType(actual)
+	switch want := expected.(type) {
+	case *btf.Int:
+		got, ok := actual.(*btf.Int)
+		return ok && got.Size == want.Size && got.Encoding == want.Encoding
+	case *btf.Array:
+		got, ok := actual.(*btf.Array)
+		return ok && got.Nelems == want.Nelems && sameFenceBTFShape(got.Type, want.Type)
+	case *btf.Struct:
+		got, ok := actual.(*btf.Struct)
+		if !ok || got.Name != want.Name || got.Size != want.Size || len(got.Members) != len(want.Members) {
+			return false
+		}
+		for i, field := range want.Members {
+			candidate := got.Members[i]
+			if candidate.Name != field.Name || candidate.Offset != field.Offset || candidate.BitfieldSize != 0 ||
+				!sameFenceBTFShape(candidate.Type, field.Type) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // Traverse without following symlinks. Missing components may only be created
 // on bpffs. The shared parent must be private and owned by this privileged user.
-func fenceParent(root string) (*os.File, error) {
-	if !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.Base(root) != fenceDirectory {
-		return nil, fmt.Errorf("fence root must be an absolute clean path ending in %s", fenceDirectory)
+func fenceParentMode(root string, allowCreate bool, profile pinProfile) (*os.File, error) {
+	if _, err := profile.validateRoot(root); err != nil {
+		if profile == legacyPinProfile {
+			return nil, fmt.Errorf("fence root must be an absolute clean path ending in %s", fenceDirectory)
+		}
+		return nil, err
 	}
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -353,7 +446,7 @@ func fenceParent(root string) (*os.File, error) {
 			continue
 		}
 		next, err := unix.Openat(int(dir.Fd()), part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
-		if errors.Is(err, unix.ENOENT) {
+		if allowCreate && errors.Is(err, unix.ENOENT) {
 			var fs unix.Statfs_t
 			if e := unix.Fstatfs(int(dir.Fd()), &fs); e != nil {
 				dir.Close()
@@ -411,7 +504,11 @@ func validateFenceDirectory(fd int, private bool) error {
 }
 
 func createFencePins(dir *os.File, spec *ebpf.CollectionSpec, boot, digest string) (_ *pinnedFence, retErr error) {
-	p := &pinnedFence{dir: dir, links: map[string]link.Link{}}
+	return createFencePinsForProfile(dir, spec, boot, digest, legacyPinProfile)
+}
+
+func createFencePinsForProfile(dir *os.File, spec *ebpf.CollectionSpec, boot, digest string, profile pinProfile) (_ *pinnedFence, retErr error) {
+	p := &pinnedFence{dir: dir, links: map[string]link.Link{}, profile: profile}
 	defer func() {
 		if retErr != nil {
 			_ = p.Close()
@@ -460,10 +557,11 @@ func createFencePins(dir *os.File, spec *ebpf.CollectionSpec, boot, digest strin
 	if err := manifest.check(spec, boot, digest); err != nil {
 		return nil, err
 	}
-	value, err := manifest.encode()
+	value, birth, err := profile.encodeFreshManifest(manifest)
 	if err != nil {
 		return nil, err
 	}
+	p.birth = birth
 	p.manifest, err = ebpf.NewMap(&ebpf.MapSpec{Name: "fence_manifest", Type: ebpf.Array, KeySize: 4, ValueSize: fenceManifestSize, MaxEntries: 1})
 	if err != nil {
 		return nil, err
@@ -625,7 +723,11 @@ func (m fencePinManifest) check(spec *ebpf.CollectionSpec, boot, digest string) 
 }
 
 func reopenFencePins(dir *os.File, spec *ebpf.CollectionSpec, boot, digest string) (_ *pinnedFence, retErr error) {
-	p := &pinnedFence{dir: dir, maps: map[string]*ebpf.Map{}, programs: map[string]*ebpf.Program{}, links: map[string]link.Link{}}
+	return reopenFencePinsForProfile(dir, spec, boot, digest, legacyPinProfile)
+}
+
+func reopenFencePinsForProfile(dir *os.File, spec *ebpf.CollectionSpec, boot, digest string, profile pinProfile) (_ *pinnedFence, retErr error) {
+	p := &pinnedFence{dir: dir, maps: map[string]*ebpf.Map{}, programs: map[string]*ebpf.Program{}, links: map[string]link.Link{}, profile: profile}
 	defer func() {
 		if retErr != nil {
 			_ = p.Close()
@@ -665,7 +767,7 @@ func reopenFencePins(dir *os.File, spec *ebpf.CollectionSpec, boot, digest strin
 	if err := p.manifest.Lookup(uint32(0), value); err != nil {
 		return nil, err
 	}
-	manifest, err := decodeFenceManifest(value)
+	manifest, birth, err := profile.decodeManifest(value)
 	if err != nil {
 		return nil, err
 	}
@@ -701,8 +803,21 @@ func reopenFencePins(dir *os.File, spec *ebpf.CollectionSpec, boot, digest strin
 		if err != nil {
 			return nil, err
 		}
-		if !equalFenceLink(actual, row) {
+		if !equalFenceLink(actual, row) || profile == enrolledPinProfile && actual.TargetObject != row.TargetObject {
 			return nil, fmt.Errorf("fence link %q changed", row.Name)
+		}
+	}
+	if err := validatePinnedPodAccounting(p); err != nil {
+		return nil, err
+	}
+	p.birth = birth
+	if profile == enrolledPinProfile {
+		object, err := hex.DecodeString(digest)
+		if err != nil || len(object) != 32 {
+			return nil, fmt.Errorf("invalid enrolled fence object digest")
+		}
+		p.receipt = enrolledGraphReceipt{
+			birth: birth, bootID: boot, objectSHA256: [32]byte(object), manifestSHA256: sha256.Sum256(value),
 		}
 	}
 	return p, nil
@@ -713,4 +828,31 @@ func equalFenceLink(a, b fencePinnedLink) bool {
 		a.ProgramID == b.ProgramID && a.ProgramType == b.ProgramType &&
 		a.Tag == b.Tag && a.Section == b.Section && a.Attach == b.Attach &&
 		a.TargetBTF == b.TargetBTF && a.TargetName == b.TargetName && slices.Equal(a.MapIDs, b.MapIDs)
+}
+
+// The parent lock excludes all conforming publishers. Kernel hooks never
+// mutate the immutable classification rows. Bound traversal refuses over-cap
+// or unstable inventories instead of claiming complete adoption.
+func validatePinnedPodAccounting(p *pinnedFence) error {
+	owner, err := readOwner(p)
+	if err != nil {
+		return err
+	}
+	iterator := p.maps["fence_cgroups"].Iterate()
+	var id uint64
+	var row podRow
+	seen := make(map[uint64]struct{})
+	for iterator.Next(&id, &row) {
+		if id == 0 || len(seen) >= 4096 {
+			return fmt.Errorf("invalid or unstable fence pod inventory")
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return fmt.Errorf("duplicate fence pod inventory key")
+		}
+		seen[id] = struct{}{}
+		if err := verifyStoredPodAccounting(id, &row, owner.Incarnation); err != nil {
+			return fmt.Errorf("fence pod %d accounting: %w", id, err)
+		}
+	}
+	return iterator.Err()
 }

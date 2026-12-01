@@ -11,29 +11,27 @@ by this guard and are counted. No timeout releases the fence.
    embedded ELF from `Object` on a supported target. An unavailable object,
    missing/unsupported hook, pin mismatch, or failed registration is a
    readiness refusal, not a signal to continue without the fence.
-2. Register the agent with a one-use kernel challenge. A new incarnation
-   does not un-fence existing pods. Resolve the real host pod cgroup
-   directory; `Bind` derives its kernel ID from the cgroup-v2 descriptor
-   instead of accepting a numeric ID from the caller.
-3. Move each bound pod only after the product backend has attested
-   protection for that exact pod and committed generation. The caller
-   serializes engine publication/withdrawal with this handover. A snapshot
-   of the live incarnation alone does not attest product protection.
-4. On agent teardown, Arm and verify the fence **before** withdrawing any
-   product route, not just before closing its links. The product hook must
-   attach after the fence hook so that it evaluates first on the supported
-   kernels. Close agent descriptors after teardown; close is not an uninstall.
-5. Report cumulative per-pod outage counters and ring-buffer loss; reading
-   them does not clear counters. Remove an exec-only row only after proving
-   the pod cgroup ceased to exist. A stale container is not that proof.
-
-This v1 component does not support ordinary live binding withdrawal.
-`Arm` ends the global live incarnation and is reserved for agent teardown;
-it is not a per-binding operation, and the same process cannot register
-again to undo it. Do not withdraw live product routes without first fencing
-them. Live reconciliation requires the F2/v2 exact-child refence and
-authoritative withdrawal implementation, not an extension or bypass of
-the v1 API. This component alone does not qualify that integration.
+2. Register with a one-use kernel challenge. A new incarnation does not
+   un-fence existing workloads. Resolve trusted host pod and container
+   cgroup-v2 descriptors; PublishCensus publishes the pod mark and known
+   sibling classes in one immutable row. Independently managed container
+   roots must be verified non-overlapping, including while the owner is
+   down. Census validation can reject known overlaps; it cannot prove
+   where the runtime will create an undiscovered root. Ordinary
+   descendants within a verified root keep its classification.
+3. MoveChild releases only an exact Strict or Audit child after its
+   committed product generation has been attested. Unknown descendants
+   cannot inherit another child's handover. Mixed scopes use a Strict
+   fallback; Audit fallback requires evidence that Strict is impossible.
+4. RefenceChild before potentially destructive live product operations.
+   CommitPolicyWithdrawal may set a child Off only after authoritative
+   policy removal and native route withdrawal. Discovery loss does not
+   authorize Off. Serialize attestation with native mutation.
+5. Arm and verify before withdrawing any product route on shutdown. The
+   product hook attaches after this guard so it evaluates first on the
+   supported kernels. Close is not an uninstall.
+6. Report cumulative outage separately from same-owner reconciliation.
+   Remove a child or pod only after proving the physical cgroup is gone.
 
 The pinned exit hook arms on the authenticated process's last thread
 (`signal->live == 0`), ahead of descriptor release. The LSM hook also
@@ -46,19 +44,290 @@ threads must not unshare their FD table.
 
 ## Pins and uninstall
 
-The standard path is `/sys/fs/bpf/kubescape/fence-v1/` (owner-only 0700
+The standard path is `/sys/fs/bpf/kubescape/fence-v3/` (owner-only 0700
 directories; use the host bpffs mount). The frozen manifest is published
 last, and load verifies current boot, expected object, attached
 links/programs and map identities. Pending or incompatible pins remain
 in place; do not infer that an unknown set protects anything, or detach
-it on an adoption refusal.
+it on an adoption refusal. V1 and v2 are refused and retained, not
+replaced or run alongside v3. Hot version migration is not implemented.
+The loader checks the named v3 BTF accounting layout before any attach,
+not only the same-sized map geometry, and scans pinned rows against the
+last issued incarnation before adoption.
 
 `Lift` is reserved for an explicitly authorized Helm pre-delete hook.
 It latches retirement in the pinned state even if the running agent still
 has open link FDs; the normal start/restart path cannot undo that decision.
 The retired graph stays pinned as a tombstone. A subsequent installation
 needs an explicit, separate retired-graph recovery procedure; normal
-`Open` never treats retirement as permission to replace a pin set.
+`Open` never treats retirement as permission to replace a pin set. Manual
+removal (see "Emergency removal (break-glass)") clears the tombstone but does
+not restore exec enforcement; re-provisioning is not productized (F3 known limitation).
+
+Retirement is never rolled back. `RetireDesignatedByOwner` returns a receipt
+only when the retirement value was written and read back. An error does not
+prove that the fence is still armed: an error before the write (lock
+contention, a failed confirmation or authority recheck) leaves the graph
+unchanged (armed, unless it was already retired), but once the write is
+issued (the commit point) the graph may already be retired, so an error from
+the readback or from the cleanup that follows (closing the graph, unlocking
+its parent) leaves its state unknown. A caller that gets an error must read
+the enrolled graph's state back through the designated start, which refuses
+a retired enrolled graph with `ErrRetired`, before it reports the node as
+protected or retries. `Open` and `Register` use the legacy `fence-v3` graph
+and do not check the enrolled graph.
+
+Only the owner path ships: node-agent calls `RetireDesignatedByOwner` and
+supplies the authorization recheck. The helper path (`RunEnrolledPreDelete`)
+binds the enrollment's release revision (`internal/fenceretire/intent_linux.go`),
+so it refuses after any `helm upgrade`, and the successor-selector publisher
+(the `fence_selector_publisher` tag) is not linked into node-agent. Neither
+is a supported uninstall path.
+
+## Emergency removal (break-glass)
+
+This is a manual action on one node. It is not an API. Nothing in this
+package, node-agent, the chart or any pod-facing interface performs it. It
+needs **root on the host** with the host bpffs. A privileged pod with host
+mounts, such as `kubectl debug node/...`, is the same host-root capability,
+not a product path. On a node where SELinux (or another LSM) enforces, root
+is not enough by itself: the shell's security context must also be allowed
+to write the fence's BPF maps, which is checked against the context of the
+process that **created** the graph, and to unlink bpffs pins. These are
+separate permissions. A confined administrator context can be allowed to
+remove pins but not to retire the graph. A denied step fails with EACCES or
+EPERM. A denied retirement write (step 3) leaves the graph as it was: armed,
+unless it was already retired. A denied unlink after a retirement that was
+read back leaves the graph retired: it can stay pinned and attached without
+enforcing. Read `map_fence_state` back rather than infer the state from
+which step failed. The action removes all restart protection on that node.
+Use it only when Strict pods on the node must be allowed to exec again and
+no authorized uninstall hook can run: for example, the agent is gone or
+broken, or there is an incident. The operator procedure, including how to
+keep node-agent off the node first, is in node-agent's
+[`docs/features/sandbox-policy.md`](https://github.com/kubescape/node-agent/blob/main/docs/features/sandbox-policy.md)
+("Emergency removal of exec enforcement on a node"). The cross-repository
+links resolve once the respective changes merge. This section states what
+each kernel-side action does.
+
+**Known limitation (F3):** after break-glass or retirement, the node runs
+without exec enforcement until a new fence graph is provisioned and enrolled.
+For exec policies node-agent reports this as `ExecFenceAdoptionRefused`.
+Re-provisioning is not productized.
+
+**What keeps the guard on.** The verdict comes only from the pinned maps; no
+userspace process is on the exec path. The LSM program stays attached while
+anything references its link: the `link_fence_exec` pin, or any open link
+descriptor. A registered agent holds one descriptor per link. With no live
+owner, every exec in a marked Strict pod returns EPERM, with no time limit.
+`Close`, a stopped agent, and a deleted DaemonSet or namespace neither
+detach nor lift the guard.
+
+A container that starts or restarts while node-agent is down has a new
+cgroup, so it is not a listed child and gets the pod fallback. The fallback
+is Strict when any child of the pod is Strict (an Audit fallback with a
+Strict child is refused, see `pod_linux.go`). Such a container, even an
+Audit or Off one, cannot exec its entrypoint and crash-loops until
+node-agent is back and hands it over. This is the intended fail-closed
+trade-off, and the one exception to "Audit is never blocked".
+
+| Action | Effect on the node |
+|---|---|
+| Reboot | bpffs pins do not survive, so the graph is gone. A designated start opens only an existing enrolled graph: it never creates one, and its startup enrollment is bound to the old boot ID. It refuses, and node-agent starts no product exec engine. |
+| Write the retirement value (`2^64-1`) to `map_fence_state` | From the next exec on, `fence_exec` returns the earlier LSM result for every exec, even while other processes hold link descriptors. `Open`, `Register` and the designated start refuse with `ErrRetired`. This is the same kernel state `Lift` writes, but without the hook's authorization. The graph stays attached and pinned as a tombstone. |
+| Remove the whole pin directory once no process holds a fence link descriptor | The last link reference is dropped and the programs detach. This is kernel link semantics, not yet verified on the target kernels. Removing a pin is a file operation on bpffs, and detaching a link needs no BPF-object permission, so an LSM that may block the retirement write can still allow this. |
+| Remove only some pins | Depends on which pins. Removing only map pins does not detach anything: the programs keep their maps, so the LSM keeps denying, and the easy way to retire the graph is gone. Removing `link_fence_exec` when no process holds a descriptor of that link drops its last reference: the exec guard detaches although other pins remain. Any link pin left behind keeps its program attached. So an incomplete directory proves nothing about enforcement either way: check the links and `map_fence_state`. A leftover directory blocks later opens: an incomplete set is refused as `incomplete/extra fence pins (retained)`, and any other `fence-*` sibling (including `*_tmp`) as `unreconciled fence ABI or pending set`. |
+| Rename the directory | Links stay attached; enforcement continues (qualification scenario `abi-skew`). |
+
+**Keep node-agent off the node** before removing anything. node-agent's
+document covers this, and it is the default procedure. If you prepare a
+label-based exclusion in the chart values, the `DoesNotExist` entry must be
+a second entry inside the **same** `matchExpressions` term as
+`kubernetes.io/os`. Separate `nodeSelectorTerms` are ORed, so a second term
+would not exclude the node:
+
+```yaml
+nodeAgent:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/os
+                operator: In
+                values: [linux]
+              - key: <break-glass-label>
+                operator: DoesNotExist
+```
+
+**Recommended: reboot.** Keep node-agent off the node, record the state
+(step 2 below), and reboot. Then delete this node's
+`SandboxPolicyNodeStatus` objects (step 6) and verify after the reboot:
+
+- `cat /proc/sys/kernel/random/boot_id` differs from the value recorded in
+  step 2;
+- there is no `fence-*` entry under `/sys/fs/bpf/kubescape` (the directory
+  itself may be gone);
+- `bpftool prog show` lists no `fence_exec`, `fence_exit`,
+  `fence_selfexec` or `fence_reg` program;
+- `/sys/fs/bpf/kubescape-sandbox` and the `sbx1_*` pins are gone.
+
+Do not check the object IDs recorded in step 2 after a reboot. BPF IDs
+restart with every boot and can belong to unrelated objects, so an ID that
+resolves proves nothing, and neither does one that does not. The ID checks
+of step 7 apply only to the no-reboot path below.
+
+**Alternative when a reboot is impossible.** Paths are on the host. The
+designated build's graph is `/sys/fs/bpf/kubescape/fence-v3-enrolled-v1`; the
+legacy `Open` uses `/sys/fs/bpf/kubescape/fence-v3`.
+
+1. Keep node-agent off the node, and check that no agent process is left.
+   Retiring under a live agent does not change its status: the agent keeps
+   reporting what it reported before.
+2. Record the state: `cat /proc/sys/kernel/random/boot_id`,
+   `ls -la /sys/fs/bpf/kubescape/`, `bpftool -j prog show`,
+   `bpftool -j link show`, and
+   `bpftool map dump pinned <dir>/map_fence_state`, likewise for
+   `map_fence_owner` and `map_fence_counts`. The event ring buffer
+   (`map_fence_events`) cannot be dumped. Its unread events are lost.
+   Also record the object IDs for step 7, **per graph directory**: step 5
+   removes every `fence-*` directory, and afterwards its objects can be
+   found only by these IDs. For each `fence-*` directory `<dir>` under
+   `/sys/fs/bpf/kubescape`, run `bpftool -j link show pinned
+   <dir>/link_<name>` for each `link_*` pin (link ID and program ID) and
+   `bpftool -j map show pinned <dir>/map_<name>` for each `map_*` pin, and
+   keep the IDs grouped by `<dir>`, including that directory's
+   `map_fence_state` ID. Do the same for every pin under
+   `/sys/fs/bpf/kubescape-sandbox` and every `/sys/fs/bpf/sbx1_*` pin.
+3. For each graph directory that has a `map_fence_state` pin, retire it:
+   `bpftool map update pinned <dir>/map_fence_state key hex 00 00 00 00 value hex ff ff ff ff ff ff ff ff`.
+   Read it back with
+   `bpftool map lookup pinned <dir>/map_fence_state key hex 00 00 00 00`.
+   This works even while a stray process holds link descriptors. If it
+   fails for a directory, note it: step 7 has a fallback by ID.
+4. Check that a formerly denied exec in a Strict pod now succeeds.
+5. `rm -r` **every** `fence-*` entry, including `*_tmp`, older versions, and
+   any whose retirement failed. Keep the parent `/sys/fs/bpf/kubescape`.
+6. Remove node-agent's section sets (see node-agent's document), and delete
+   this node's `SandboxPolicyNodeStatus` objects. Their last report can say
+   that the fence is armed.
+7. Verify that nothing is attached. This step belongs to the no-reboot
+   path only (same boot as step 2). The decisive check uses the IDs from
+   step 2: `bpftool link show id <N>` must fail with "No such file or
+   directory" for every recorded link ID, and so must `bpftool prog show id`
+   and `bpftool map show id` for the recorded program and map IDs (maps can
+   take a few seconds to be freed). Also check that there is no `fence_exec`,
+   `fence_exit`, `fence_selfexec` or `fence_reg` program in
+   `bpftool prog show`, and no `fence-*` entry.
+
+   - **A recorded link ID still resolves.** Some process still holds a link
+     descriptor, so that graph is still attached. Find the holder: each open
+     BPF descriptor has a `link_id:`, `prog_id:` or `map_id:` line in
+     `/proc/<pid>/fdinfo/<fd>`, so
+     `grep -l '^link_id:[[:space:]]*<N>$' /proc/[0-9]*/fdinfo/*` names the
+     process and descriptor. Stop that process. If that finds nothing, look
+     further before acting: run the same `grep` over
+     `/proc/[0-9]*/task/[0-9]*/fdinfo/*` (a thread can have its own
+     descriptor table), and list every bpffs mount with
+     `grep -h ' - bpf ' /proc/[0-9]*/mountinfo | sort -u`. A bpffs instance
+     other than the host's `/sys/fs/bpf` can hold its own pin of the link;
+     look for it under that mount from inside the owning process's mount
+     namespace, for example `nsenter -t <pid> -m ls -lan <mount point>`.
+     Some references show up in no `/proc` listing at all: a descriptor in
+     flight in a unix socket message (`SCM_RIGHTS`) or a file registered
+     with io_uring. If you still find no holder, reboot (the recommended
+     path above): a reboot drops every reference. The `pids` field of
+     `bpftool link show` can help too, but bpftool fills it only when it can
+     load its own iterator program and silently leaves it out otherwise, so
+     a missing `pids` field proves nothing. If the graph was retired in
+     step 3, execs stay allowed meanwhile. If it was not, retire it by ID
+     first (next item), then stop the holder.
+   - **The graph was not retired** (step 3 failed, or its `map_fence_state`
+     pin was missing) and a link ID of it still resolves. Its pins are gone,
+     so its state map can now be reached only by the `map_fence_state` ID
+     recorded for that directory in step 2. If that pin was already missing
+     in step 2, no such ID was recorded: take it from the graph's own
+     program instead. `bpftool -j prog show id <P>`, with the `fence_exec`
+     program ID recorded for that directory, lists the program's `map_ids`;
+     exactly one of them must be named `fence_state`, with the shape checked
+     below. If no program ID was recorded, or not exactly one such map is
+     listed, do not guess an ID (another graph's or an unrelated map can
+     match by name): reboot. While a link of the same graph still resolves,
+     that ID still names the same map: an ID is reused only after its object
+     is freed. Check it first:
+     `bpftool -j map show id <M>` must show name `fence_state`, type
+     `array`, 4-byte key, 8-byte value, one entry. Then retire it with the
+     same bytes `Lift` writes (key `uint32` 0, value `2^64-1`):
+     `bpftool map update id <M> key hex 00 00 00 00 value hex ff ff ff ff ff ff ff ff`,
+     and read it back with `bpftool map lookup id <M> key hex 00 00 00 00`.
+     The same LSM permissions as in step 3 apply.
+   - **Only a map ID still resolves.** Every recorded link and program ID
+     of that graph fails with "No such file or directory", but a map ID
+     still resolves. This is a false alarm for enforcement: the verdict
+     comes only from the attached `fence_exec` program, and a map with no
+     attached program denies nothing. Some unrelated process, for example a
+     monitoring agent that opens BPF maps by ID, holds a map descriptor.
+     Identify it with `grep -l '^map_id:[[:space:]]*<M>$' /proc/[0-9]*/fdinfo/*`
+     and look at that process (`/proc/<pid>/cmdline`) before doing
+     anything. Do not kill processes blindly. The map is freed when that
+     descriptor is closed. If no descriptor matches, use the same thread and
+     bpffs-mount checks as for a link above; the leftover map still denies
+     nothing, so a later reboot is enough.
+
+**Re-enabling.** There is no automatic recovery. The designated start refuses
+in each of these cases, and it never creates pins:
+
+- the graph is absent;
+- the graph is retired;
+- the graph is from another boot;
+- a `fence-*` entry is left over.
+
+Manual removal, or a reboot, clears a retired tombstone, whether `Lift` or
+step 3 left it. It does **not** restore exec enforcement. That needs a
+pristine graph for the current boot plus a fresh enrollment, which is the
+known limitation above.
+
+**What is lost.** All restart protection on the node, and the pinned
+counters and events, so dump the counters first (step 2). No status may
+claim restart protection for the node afterwards. The procedure writes no
+log of its own. Record who did it, when, why, on which node and boot, and
+attach the outputs of steps 2 and 7.
+
+## V3 accounting provenance
+
+V3 keeps the 8,256-byte pod snapshot and 64-byte child slots, but assigns
+one formerly reserved header word to the fallback accounting incarnation
+(offset 32) and one child word to its accounting incarnation (offset 48).
+All remaining reserved words stay zero. The new pin format, path, BTF
+field schema, and exact object digest are incompatible with v2. There is
+no automatic migration, pin replacement, or change to the native product ELF.
+
+Registration and ordinary census publication preserve inherited provenance;
+refencing clears native readiness but keeps its accounting epoch. A fresh
+exact Move updates only that child. Thus same-owner reconciliation is
+distinguished from successor recovery even while the child is unbound.
+Authorized Off and inactive-scope publication clear the corresponding epoch.
+Cumulative counters are not reset.
+
+After a complete authoritative census and policy snapshot, with no
+ambiguous identities and all retained managed children freshly handed over
+or authoritatively removed, the caller may invoke
+`AcknowledgePodAccounting`. Serialize the proof with native mutations and
+use its returned PodRef. The API verifies the current exact revision and
+all retained managed child handovers before acknowledging fallback
+accounting. Neither registration, a partial census, nor one child's Move
+acknowledges other children or the fallback. An empty child list alone is
+not caller authority. This API changes telemetry only: unknown descendants
+still have no native readiness and retain the same fallback verdict.
+
+Accounting fields never authorize an exec or establish protection.
+Missing/incoherent attribution is reported as lost/unattributed observation,
+not an invented normal/outage count; malformed classification still fails
+closed. Loss counters count observation/attribution failures and need not
+equal distinct execs. Userspace refuses malformed or future provenance
+without rewriting it. While fenced, the retained last issued incarnation
+still bounds attribution; a missing, zero, retired, or future epoch does
+not earn a normal or outage verdict count.
 
 ## Build and qualification
 
@@ -72,6 +341,14 @@ but changing the toolchain requires regenerating and qualifying the resulting
 exact object; a previous object's qualification does not transfer.
 The build is separate from, and does not rotate, the product object's pins.
 Non-AMD64 embedded use is currently refused.
+
+The enrolled-graph and retirement code (`internal/fenceretire`, the
+`enrolled_*` and `selector_*` files and the `cmd/fence-*` commands) builds only
+with Go 1.27 or newer and the `fence_retirement_helper` tag (plus
+`fence_retirement_provisioner` or `fence_selector_publisher` where noted). The
+repository's CI builds with Go 1.26 and no tags, so it does not build or test
+that code; run `go test -tags fence_retirement_helper ./gadgets/enforce_exec/restartfence/...`
+(and the other tag sets) with Go 1.27 or newer.
 
 The VM oracle under `qualification/` uses an independently selective
 fixture backend, not the actual node-agent. It does not qualify product
