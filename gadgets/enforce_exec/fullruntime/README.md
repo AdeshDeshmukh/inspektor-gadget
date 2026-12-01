@@ -504,8 +504,14 @@ product object, new pins and a new qualification.
   at most two enforced containers per node. A third `Bind` is refused with
   `ErrSharedBindingCapacity`. A removed binding still counts until its route
   is recycled (its TASK credits returned), so a slot can be busy for a short
-  time after `Remove`. A binding removed before its first publication frees its
-  route slot immediately without withdrawing the cgroup.
+  time after `Remove`. On a live node, a binding removed before its first
+  publication frees its route slot without withdrawing the cgroup, except after
+  an unknown or unreadable first-publish outcome (slot stays latched or
+  faulted), a pre-commit `AdoptionRefusedIdentity` refusal (withdrawn with no
+  poller, slot held until teardown), or a failed pin close (its `n.scopes`
+  entry stays retained and counts toward binding capacity until teardown; a
+  concurrent `Bind` can also briefly see `ErrSharedBindingCapacity` while pins
+  close); non-live nodes keep their physical scopes until teardown.
 - **TASK and WORK per binding**: `g19pkg64` 64 / 8, `g19pkg128` 128 / 32,
   `g19pkg256` 256 / 32, `g19pkg512` 512 / 16. node-agent uses
   `g19pkg128`. WORK bounds concurrent evaluations: 32 WORK give a burst of
@@ -1328,8 +1334,14 @@ node's two slots for the container's whole life.
 
 A normal `Remove` withdraws the route, then recycles it in the background,
 retrying while TASK credits are still held, and frees the slot for reuse.
-A binding removed before its first publication frees its route slot immediately
-without withdrawing the cgroup.
+On a live node, a binding removed before its first publication frees its route
+slot without withdrawing the cgroup, except after an unknown or unreadable
+first-publish outcome (latched/faulted until teardown), a pre-commit
+`AdoptionRefusedIdentity` refusal (withdrawn with no poller, held until
+teardown), or a failed pin close (the `n.scopes` entry stays retained and
+counts toward capacity until teardown; a concurrent `Bind` can briefly hit
+`ErrSharedBindingCapacity` while pins close); non-live nodes retain their
+physical scopes until teardown.
 A refused recycle keeps the slot reserved and is a sticky node fault.
 
 Strict publication is refused unless the agent runs in the initial pid and

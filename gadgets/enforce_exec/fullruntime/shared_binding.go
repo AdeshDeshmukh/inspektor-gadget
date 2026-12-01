@@ -255,9 +255,9 @@ func (n *NodeEnforcer) bindPhysicalScope(ctx context.Context, c SharedBindingCon
 	account := n.scopes[c.CgroupID]
 	fresh := account == nil
 	if fresh {
-		if uint64(len(n.scopes)) >= n.config.Profile.Bindings {
+		if retained := len(n.scopes); uint64(retained) >= n.config.Profile.Bindings {
 			n.mu.Unlock()
-			return nil, fmt.Errorf("shared binding unavailable: %d physical scopes retained (profile allows %d bindings): %w", len(n.scopes), n.config.Profile.Bindings, ErrSharedBindingCapacity)
+			return nil, fmt.Errorf("shared binding unavailable: %d physical scopes retained (profile allows %d bindings): %w", retained, n.config.Profile.Bindings, ErrSharedBindingCapacity)
 		}
 		if n.nextPreparedID >= math.MaxUint64-1 {
 			n.mu.Unlock()
@@ -342,6 +342,12 @@ func (n *NodeEnforcer) bindPhysicalScope(ctx context.Context, c SharedBindingCon
 	if err != nil {
 		cleanup := s.Remove(context.WithoutCancel(ctx), 0)
 		if cleanup != nil {
+			s.mu.Lock()
+			removed := s.removed
+			s.mu.Unlock()
+			if removed {
+				return nil, errors.Join(err, cleanup)
+			}
 			return s, errors.Join(err, cleanup)
 		}
 		// A never-installed account has no kernel/history authority to preserve.

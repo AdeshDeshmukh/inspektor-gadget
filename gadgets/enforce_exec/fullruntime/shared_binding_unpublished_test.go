@@ -385,3 +385,55 @@ func TestSharedBindCanceledAfterReserveFreesSlot(t *testing.T) {
 		t.Fatalf("StopNode: %v", err)
 	}
 }
+
+func TestSharedBindCleanupPinCloseErrorReturnsNilSession(t *testing.T) {
+	sharedEnableQualification(t)
+	pub := newSharedFakePublisher()
+	host := &sharedFakeNativeHost{manifest: sharedCandidateFakeManifest()}
+	n, err := StartNode(WithSharedNodeQualification(t.Context(), host.qualification(
+		func(operators.GadgetContext) (SharedRoutePublisher, error) { return pub, nil })), sharedQualifiedConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	n.prepareBinding = func(_ context.Context, c SharedBindingConfig, l BindingLease) (*sharedPhysicalPins, error) {
+		cancel()
+		return &sharedPhysicalPins{
+			lease: l, cgroupID: c.CgroupID, initPID: c.InitHostPID, start: "test-start", identity: [2]uint64{1, c.CgroupID},
+			checkTest:    func(context.Context) error { return nil },
+			identityTest: &SharedInitIdentity{TGID: c.InitHostPID, StartTicks: 4242, MountNS: 4026531840 + c.CgroupID},
+		}, nil
+	}
+
+	lease := &sharedFailCloseLease{fail: true}
+	s, err := n.Bind(ctx, SharedBindingConfig{
+		CgroupID:    71,
+		InitHostPID: 1,
+		Acquire:     func(context.Context) (BindingLease, error) { return lease, nil },
+	})
+	if s != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Bind = (%v, %v), want (nil, context.Canceled joined with pin close error)", s, err)
+	}
+	n.mu.Lock()
+	for slot, owner := range n.host.scopeSlots {
+		if owner != nil {
+			n.mu.Unlock()
+			t.Fatalf("slot %d still occupied after cleanup pin-close error", slot)
+		}
+	}
+	scope := n.scopes[71]
+	binding := n.bindings[71]
+	n.mu.Unlock()
+	if scope == nil || binding != nil {
+		t.Fatalf("unexpected state after Bind cleanup pin-close error: scope=%v binding=%v", scope != nil, binding != nil)
+	}
+
+	lease.fail = false
+	if err := n.StopNode(t.Context()); err != nil {
+		t.Fatalf("StopNode: %v", err)
+	}
+	if lease.closes != 1 || len(n.scopes) != 0 {
+		t.Fatalf("StopNode cleanup: closes=%d scopes=%d", lease.closes, len(n.scopes))
+	}
+}
