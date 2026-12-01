@@ -85,10 +85,22 @@ limits" and "Host contract"):
   adoption refusal must fail the container start or report the binding
   unprotected (NotReady). A refused binding gives its slot back once its
   route is released (Audit at once, Strict when its cgroup is empty), also
-  before the host removes it;
-- withdrawal (including `Remove`) is terminal for that cgroup on the node,
-  and the Audit/Strict mode cannot change on a running container: both need
-  a new container;
+  before the host removes it, and also on a slot an earlier binding used
+  (#51). A release that cannot finish is never silent: after 30 attempts of
+  one step (`withdraw` or `recycle`), the slot is reported
+  `AdoptionReleaseStuck` (step, code, error) and the node is Degraded until
+  the release completes;
+- withdrawal (including `Remove` of a published binding) is terminal for that
+  cgroup on the node, and the Audit/Strict mode cannot change on a running
+  container: both need a new container. On a live node, removing a binding
+  before its first publication frees its route slot without withdrawing the
+  cgroup, except after an unknown or unreadable first-publish outcome (the
+  slot stays latched or faulted), after a pre-commit `AdoptionRefusedIdentity`
+  refusal (withdrawn with no poller, slot held until teardown), or when
+  closing its pins fails (its `n.scopes` entry stays retained and still counts
+  toward binding capacity until node teardown; a concurrent `Bind` can also
+  briefly observe `ErrSharedBindingCapacity` while pins close); non-live nodes
+  keep their physical scopes until teardown;
 - Strict needs the agent in the host pid and time namespaces;
 - a mount over a path inside the container's root after adoption is not
   prevented (accepted residual; it needs `CAP_SYS_ADMIN` in the container).

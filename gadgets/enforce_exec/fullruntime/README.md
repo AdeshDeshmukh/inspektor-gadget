@@ -364,10 +364,10 @@ image runs on every kernel the product gate admits.
 
 | Profile | Image (local reference) | Manifest digest | Index digest |
 |---|---|---|---|
-| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:d33e307c104372f0f89bfd749d23ecac5dacae7e90b548d40d1762d41e2c24d5` | `sha256:9920f5ac3eb9521a012631a6314ca77100ea19c4da1446f8c9212f0ad26a0aa5` |
-| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:6fe1615e39b3f606ee2c7be832d1184c9f988311d8cf85d15841521895b7f5e2` | `sha256:601787635c9558e979718142b293e73476288f0cd13772bcc1aa393ca571bc50` |
-| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:856fd0e26b9950799a5c644f5c5fee6b345c9de42e01232570044c79de0a1024` | `sha256:7aa19abba7eea46b0b5e4821cc1d6425c23466f94fd285b6b847e3e36e326ab0` |
-| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:d9ed2321334e94bb199f3fd7d1c4412275857c363af56346fdedbd6829d0d76a` | `sha256:68c2538b84d39408dae72e591a9a4537926cb4bb0ae71489d38a650a02caaedc` |
+| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:becb8a773ce2ce2393a5f8678cfea2d6c9b78c4a684b94ea2de993d8361bc308` | `sha256:7cdd36d4dabf365575e93c91846eb829f8754555fe79e84be7529818f0d42e6e` |
+| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:2fc43094093f63f87530d1b09edf466062706db10dbbe8f3663e94ceb8ca426d` | `sha256:833d36a0c808f680138e29e5dbabbf5556aeeb9f3640437a037f6c8b5cf39ffc` |
+| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:2a06b7047a32190df12f006255b1f82e1b157a9517bfe3bb6a69987c821c5508` | `sha256:e57a08b65911c8f9fc420bd62fd6fd1fdbd7ecb0fd24758306921d971fecfc48` |
+| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:571e570cb65ffa44f398a4946581df2f802a21df854791887c8b6a965eab65e6` | `sha256:1056b621306e5d6a9a3caf15e6ad698524e3357cf8d91c44e68bd7691c124acf` |
 
 The reference (tag) is not part of either digest.
 
@@ -504,7 +504,14 @@ product object, new pins and a new qualification.
   at most two enforced containers per node. A third `Bind` is refused with
   `ErrSharedBindingCapacity`. A removed binding still counts until its route
   is recycled (its TASK credits returned), so a slot can be busy for a short
-  time after `Remove`.
+  time after `Remove`. On a live node, a binding removed before its first
+  publication frees its route slot without withdrawing the cgroup, except after
+  an unknown or unreadable first-publish outcome (slot stays latched or
+  faulted), a pre-commit `AdoptionRefusedIdentity` refusal (withdrawn with no
+  poller, slot held until teardown), or a failed pin close (its `n.scopes`
+  entry stays retained and counts toward binding capacity until teardown; a
+  concurrent `Bind` can also briefly see `ErrSharedBindingCapacity` while pins
+  close); non-live nodes keep their physical scopes until teardown.
 - **TASK and WORK per binding**: `g19pkg64` 64 / 8, `g19pkg128` 128 / 32,
   `g19pkg256` 256 / 32, `g19pkg512` 512 / 16. node-agent uses
   `g19pkg128`. WORK bounds concurrent evaluations: 32 WORK give a burst of
@@ -1290,6 +1297,14 @@ is counted and reported with the container identity:
 - `AdoptionFinishRefused`: finish refused the adoption for any other reason.
 - `AdoptionAuthentication`: a product command failed authentication.
 - `AdoptionDeadline`: the start deadline expired.
+- `AdoptionReleaseStuck` (added to the refused slot's report, counted once
+  per release): the refused route's release (withdraw, then recycle) did
+  not complete within 30 retries of one step (contended, unclean, or a
+  command error: all retried), or ended on another, non-retryable code. The
+  report names the step, its last code, error and attempts (refreshed on
+  every later failure, also of the next step); the node is
+  **Degraded**; the slot stays occupied (fail-closed) and a contended step
+  keeps retrying (IG #51).
 - `AdoptionQuarantineIncomplete`: the quarantine still missed entries after
   3 attempts. **Degraded**, with the marked and missed counts. The route then
   stays latched until node teardown and is never withdrawn, in Strict or
@@ -1327,6 +1342,14 @@ node's two slots for the container's whole life.
 
 A normal `Remove` withdraws the route, then recycles it in the background,
 retrying while TASK credits are still held, and frees the slot for reuse.
+On a live node, a binding removed before its first publication frees its route
+slot without withdrawing the cgroup, except after an unknown or unreadable
+first-publish outcome (latched/faulted until teardown), a pre-commit
+`AdoptionRefusedIdentity` refusal (withdrawn with no poller, held until
+teardown), or a failed pin close (the `n.scopes` entry stays retained and
+counts toward capacity until teardown; a concurrent `Bind` can briefly hit
+`ErrSharedBindingCapacity` while pins close); non-live nodes retain their
+physical scopes until teardown.
 A refused recycle keeps the slot reserved and is a sticky node fault.
 
 Strict publication is refused unless the agent runs in the initial pid and

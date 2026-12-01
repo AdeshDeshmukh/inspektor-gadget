@@ -63,6 +63,14 @@ func (n *NodeEnforcer) adoptionDegraded() error {
 		if st.Stuck {
 			reason += ", " + AdoptionStuck
 		}
+		if st.ReleaseStuck {
+			reason += fmt.Sprintf(", %s at %s after %d attempts (code %d%s)", AdoptionReleaseStuck, st.ReleaseStep, st.ReleaseAttempts, st.ReleaseCode, func() string {
+				if st.ReleaseErr == "" {
+					return ""
+				}
+				return ": " + st.ReleaseErr
+			}())
+		}
 		result = errors.Join(result, fmt.Errorf("degraded: slot %d cgroup %d init %d adoption refused (%s; marked %d, missed %d, gone %d)",
 			st.Slot, st.Cgroup, st.InitTGID, reason, st.Marked, st.Missed, st.Gone))
 	}

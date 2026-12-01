@@ -1118,6 +1118,31 @@ se_owk_route_recycle(__u32 slot, const struct se_binding_snapshots *snapshots)
 		return SE_OL_CORRUPT;
 	if (work_occupied)
 		return SE_OL_CONTENDED;
-	return se_oc_route_recycle(slot, snapshots);
+	int result = se_oc_route_recycle(slot, snapshots);
+	if (result != SE_OL_OK)
+		return result;
+	/* IG #51: return both accounts to unstamped once the route is FREE.
+	 * An account keeps the (scope, incarnation) of the last route that
+	 * charged it; the next route's first charge re-stamps an empty one,
+	 * but a route that never charged (an adoption refused at verify)
+	 * left the old stamps, and its recycle above then found the account
+	 * "of another route" (SE_OL_CORRUPT) for ever. Only an empty account
+	 * stamped with exactly this route is cleared: the route is FREE, so
+	 * no claim of it can charge either account any more. */
+	bpf_spin_lock(&task_account->lock);
+	if (!task_account->used && task_account->scope == scope &&
+	    task_account->incarnation == incarnation) {
+		task_account->scope = 0;
+		task_account->incarnation = 0;
+	}
+	bpf_spin_unlock(&task_account->lock);
+	bpf_spin_lock(&work_account->lock);
+	if (!work_account->used && work_account->scope == scope &&
+	    work_account->incarnation == incarnation) {
+		work_account->scope = 0;
+		work_account->incarnation = 0;
+	}
+	bpf_spin_unlock(&work_account->lock);
+	return SE_OL_OK;
 }
 #endif

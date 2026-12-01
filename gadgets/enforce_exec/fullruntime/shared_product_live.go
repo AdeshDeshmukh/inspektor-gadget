@@ -176,12 +176,14 @@ func (n *NodeEnforcer) buildSharedProductPublisher(ctx context.Context, admitted
 // Invariant (why a.pins is read without a.mu): an account's pins are set
 // at Bind, before its slot is reserved (reserveLiveRoute), and cleared only
 // (1) by releasePhysicalScopes, which requires the collection detached,
-// i.e. after closeLivePublisher joined every poller, or (2) by
+// i.e. after closeLivePublisher joined every poller, (2) by
 // freeRecycledSlot, which first removes the account from scopeSlots, under
 // the same node lock this function reads scopeSlots with, after the slot's
 // route was withdrawn and recycled (no adoption or poller of that slot is
-// left). So every caller (Publish with a.mu held, the pollers without) sees
-// a stable pin.
+// left), or (3) by removePhysicalSession for an unpublished live binding,
+// which also removes the account from scopeSlots under n.mu before closing
+// a.pins. So every caller (Publish with a.mu held, the pollers without)
+// sees a stable pin.
 func (n *NodeEnforcer) slotThreads(slot uint32) ([]uint32, error) {
 	n.mu.Lock()
 	var a *sharedPhysicalScope
