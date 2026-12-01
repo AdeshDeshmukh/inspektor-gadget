@@ -4,8 +4,11 @@
 package restartfence
 
 import (
+	"errors"
 	"os"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestRefuseUnverifiedCgroupID(t *testing.T) {
@@ -26,5 +29,22 @@ func TestRefuseUnverifiedCgroupID(t *testing.T) {
 		if unifiedCgroupEntry(bad) {
 			t.Fatalf("accepted unsupported hierarchy %q", bad)
 		}
+	}
+}
+
+// Only v1/hybrid membership is an unsupported node; a hidden cgroup2 mount
+// with unified membership is an ordinary error, so no caller runs unfenced.
+func TestClassifyCgroupDecidesFromMembershipFirst(t *testing.T) {
+	const tmpfs = 0x01021994
+	if err := classifyCgroup("0::/\n", unix.CGROUP2_SUPER_MAGIC); err != nil {
+		t.Fatalf("unified host refused: %v", err)
+	}
+	for _, mount := range []int64{unix.CGROUP2_SUPER_MAGIC, tmpfs} {
+		if err := classifyCgroup("0::/\n5:cpu:/legacy\n", mount); !errors.Is(err, ErrUnsupportedNode) {
+			t.Fatalf("hybrid membership (mount %#x) = %v, want ErrUnsupportedNode", mount, err)
+		}
+	}
+	if err := classifyCgroup("0::/kubepods\n", tmpfs); err == nil || errors.Is(err, ErrUnsupportedNode) {
+		t.Fatalf("hidden cgroup2 mount = %v, want an ordinary error", err)
 	}
 }

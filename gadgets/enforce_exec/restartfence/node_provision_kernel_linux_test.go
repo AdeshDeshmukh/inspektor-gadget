@@ -388,3 +388,47 @@ func TestKernelNodeProvisionReclaimRefusesSwappedSet(t *testing.T) {
 		t.Fatal("inspected graph changed by a refused reclaim")
 	}
 }
+
+// A set swapped in between inspection and recording its identity must not
+// take the inspected set's place: the identity is read from the inspected
+// directory's descriptor, so the reclaim refuses the replacement.
+func TestKernelNodeProvisionReclaimRefusesSetSwappedBeforeRemember(t *testing.T) {
+	k := newKernelProvision(t)
+	if out := k.provision(t, NodeProvisionRequest{}); out.Outcome != NodeProvisionCreated {
+		t.Fatalf("create = %+v", out)
+	}
+	original := k.receipt(t)
+	k.records.enrollment = nil // record-less and never registered: reclaimable
+
+	moved := filepath.Join(k.parent, "swapped-original")
+	open := k.env.open
+	k.env.open = func(object []byte, boot string) (nodeGraphSession, error) {
+		s, err := open(object, boot)
+		if err != nil {
+			return nil, err
+		}
+		s.(closeTracker).nodeGraphSession.(*kernelNodeGraph).beforeRemember = func(string) error {
+			if err := os.Rename(k.root, moved); err != nil {
+				return err
+			}
+			return os.Mkdir(k.root, 0o700)
+		}
+		return s, nil
+	}
+	out := k.provision(t, NodeProvisionRequest{})
+	if out.Outcome != NodeProvisionRefused || out.Reason != ReasonReclaimFailed || !strings.Contains(out.Detail, "changed since inspection") {
+		t.Fatalf("reclaim of a set swapped before remember = %+v", out)
+	}
+	if entries, err := os.ReadDir(k.root); err != nil || len(entries) != 0 {
+		t.Fatalf("swapped-in directory changed: %v %v", entries, err)
+	}
+	if err := os.Remove(k.root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(moved, k.root); err != nil {
+		t.Fatal(err)
+	}
+	if k.receipt(t) != original {
+		t.Fatal("inspected graph changed by a refused reclaim")
+	}
+}

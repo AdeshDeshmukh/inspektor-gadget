@@ -28,6 +28,9 @@ type kernelNodeGraph struct {
 	input     fenceInput
 	parent    *os.File
 	inspected map[string]unix.Stat_t
+	// beforeRemember is a test seam run between inspecting a set and
+	// recording its identity; nil in production.
+	beforeRemember func(name string) error
 }
 
 // The parent is created on bpffs if missing (0700, the fenceParentMode create
@@ -70,9 +73,17 @@ func (g *kernelNodeGraph) entries() ([]string, error) {
 	return names, nil
 }
 
-func (g *kernelNodeGraph) remember(name string) error {
+// remember records the identity of the directory that was inspected, read
+// from its open descriptor, never by name: a set swapped in after inspection
+// must not take the inspected set's place in the reclaim checks.
+func (g *kernelNodeGraph) remember(name string, inspected *os.File) error {
+	if g.beforeRemember != nil {
+		if err := g.beforeRemember(name); err != nil {
+			return err
+		}
+	}
 	var st unix.Stat_t
-	if err := unix.Fstatat(int(g.parent.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := unix.Fstat(int(inspected.Fd()), &st); err != nil {
 		return err
 	}
 	g.inspected[name] = st
@@ -102,7 +113,10 @@ func (g *kernelNodeGraph) inspectGraph() (nodeGraphView, error) {
 	}
 	view.receipt = p.receipt
 	view.links, view.complete = true, true
-	return view, g.remember(enrolledFenceDirectory)
+	if p.dir == nil {
+		return nodeGraphView{}, errors.New("inspected fence has no directory")
+	}
+	return view, g.remember(enrolledFenceDirectory, p.dir)
 }
 
 // nodeProofMaps are the maps the reclaim proof reads.
@@ -172,7 +186,7 @@ func (g *kernelNodeGraph) inspectPending() (view nodeGraphView, err error) {
 		return nodeGraphView{}, err
 	}
 	got.links, got.complete = view.links, view.complete
-	return got, g.remember(name)
+	return got, g.remember(name, dir)
 }
 
 // readNodeGraphView reads state, last issued incarnation, census rows and
