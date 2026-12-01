@@ -368,6 +368,34 @@ class MixedEvidenceTest(unittest.TestCase):
                   dict(event="transition-end", value=action + 200_000)]
         self.assertEqual(verify_transition_coverage(events, rows, 1, range(1)), 1)
 
+    def test_bracket_needs_sub_sample_action_and_gap(self):
+        # Mirrors the oracle's bracketCapNS (1 ms) for the action and the gap.
+        action = 10**9
+
+        def check(b, a, length):
+            rows = [[dict(batch=1, start_ns=action - 10**7 + k * 10_000, end_ns=action - 10**7 + k * 10_000 + 1)
+                     for k in range(398)]]
+            rows[0] += [dict(batch=1, start_ns=action + b[0], end_ns=action + b[1]),
+                        dict(batch=1, start_ns=action + a[0], end_ns=action + a[1])]
+            events = [dict(event="transition-start", value=action),
+                      dict(event="transition-coverage", value=dict(
+                          transition=0, probe=0, start_index=0, end_index=400,
+                          first_ns=rows[0][0]["start_ns"], last_ns=rows[0][-1]["end_ns"],
+                          action_start_ns=action, action_end_ns=action + length, samples=400)),
+                      dict(event="transition-end", value=action + length)]
+            return verify_transition_coverage(events, rows, 1, range(1))
+
+        for b, a, length in (((-100_000, 200_000), (100_500_000, 100_900_000), 100_000_000),
+                             ((-2_400_000, -1_900_000), (200_000, 600_000), 100_000),
+                             ((-100_000, 1_100_000), (1_150_000, 1_500_000), 1_000_001)):
+            with self.subTest(b=b, a=a, length=length):
+                with self.assertRaisesRegex(AssertionError, "no raw observation contained in or consecutively bracketing"):
+                    check(b, a, length)
+        for b, a, length in (((-100_000, 1_100_000), (1_150_000, 1_500_000), 1_000_000),
+                             ((-500_000, -400_000), (600_000, 900_000), 100_000)):
+            with self.subTest(b=b, a=a, length=length):
+                self.assertEqual(check(b, a, length), 1)
+
     def test_one_nonoverlapping_probe_invalidates_transition_evidence(self):
         rows = [[dict(batch=(i - 1) // 100, start_ns=10 * i, end_ns=10 * i + 1) for i in range(1, 401)] for _ in range(2)]
         start, end = 1001, 1010

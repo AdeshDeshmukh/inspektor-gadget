@@ -22,8 +22,18 @@ package main
 // the controller's next request and may idle, so there one of the two
 // samples must have been in flight during the action.
 //
+// A bracket is evidence only for a sub-sample action: both the action and the
+// gap between the two samples must be at most bracketCapNS. Otherwise the
+// probe could have been stalled through a long action, and a contained sample
+// is required as before. The measured AL2023 bracketed actions are at most
+// 0.4 ms and their gaps at most 0.2 ms.
+//
 // Publication may race one observation and conservatively miss coverage; it
 // cannot fabricate coverage, and qualification then fails rather than retries.
+// bracketCapNS bounds both the action and the gap of a bracket (1 ms).
+// validate_results.py mirrors it as BRACKET_CAP_NS.
+const bracketCapNS = 1_000_000
+
 type transitionObservation struct {
 	prev, before, after observation
 }
@@ -43,6 +53,6 @@ func (o transitionObservation) covers(start, end uint64) bool {
 	if a.End <= end {
 		return true
 	}
-	return b.Start != 0 && b.Start < start && b.Start < b.End && b.End <= a.Start &&
-		(b.End > start || a.Start < end || b.Batch == a.Batch)
+	return end-start <= bracketCapNS && b.Start != 0 && b.Start < start && b.Start < b.End && b.End <= a.Start &&
+		a.Start-b.End <= bracketCapNS && (b.End > start || a.Start < end || b.Batch == a.Batch)
 }

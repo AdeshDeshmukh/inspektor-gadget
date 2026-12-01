@@ -109,3 +109,41 @@ func TestTransitionBracketNeedsRecordStartedBeforePublishedAction(t *testing.T) 
 		t.Fatalf("bracketed with a record that started after the action: %+v", got)
 	}
 }
+
+// A bracket is evidence only for a sub-sample action: a long action, or a
+// probe idle between two samples, must be covered by a contained sample.
+func TestTransitionBracketIsBoundedBySubSampleCap(t *testing.T) {
+	const action = 1_000_000_000
+	for _, tt := range []struct {
+		name       string
+		rows       []observation
+		start, end uint64
+		want       bool
+	}{
+		{"100 ms action with the probe stalled after a straddling sample", []observation{
+			{Batch: 1, Start: action - 100_000, End: action + 200_000}, {Batch: 1, Start: action + 100_500_000, End: action + 100_900_000},
+		}, action, action + 100_000_000, false},
+		{"short action in a 2 ms idle gap within one batch", []observation{
+			{Batch: 1, Start: action - 2_400_000, End: action - 1_900_000}, {Batch: 1, Start: action + 200_000, End: action + 600_000},
+		}, action, action + 100_000, false},
+		{"action just over the cap, sample in flight", []observation{
+			{Batch: 1, Start: action - 100_000, End: action + 1_100_000}, {Batch: 1, Start: action + 1_150_000, End: action + 1_500_000},
+		}, action, action + bracketCapNS + 1, false},
+		{"action at the cap, sample in flight", []observation{
+			{Batch: 1, Start: action - 100_000, End: action + 1_100_000}, {Batch: 1, Start: action + 1_150_000, End: action + 1_500_000},
+		}, action, action + bracketCapNS, true},
+		{"gap at the cap within one batch", []observation{
+			{Batch: 1, Start: action - 500_000, End: action - 400_000}, {Batch: 1, Start: action + 600_000, End: action + 900_000},
+		}, action, action + 100_000, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got transitionObservation
+			for _, r := range tt.rows {
+				got.observe(r, tt.start)
+			}
+			if got.covers(tt.start, tt.end) != tt.want {
+				t.Fatalf("action [%d,%d] rows %+v want covered=%t", tt.start, tt.end, tt.rows, tt.want)
+			}
+		})
+	}
+}

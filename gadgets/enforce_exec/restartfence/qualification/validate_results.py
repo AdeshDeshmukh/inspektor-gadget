@@ -28,6 +28,11 @@ MIXED_TRANSITIONS = (
 )
 
 
+# Mirrors the oracle's bracketCapNS: a bracket covers only an action and a gap
+# of at most 1 ms each.
+BRACKET_CAP_NS = 1_000_000
+
+
 def transition_covered(rows, start, end):
     """Mirror the oracle's transitionObservation.covers on archived rows.
 
@@ -35,6 +40,7 @@ def transition_covered(rows, start, end):
     action, or it and the row just before it must bracket the action. The
     action may fall entirely in the gap between them only within one batch;
     across batches one of the two rows must have been in flight during it.
+    Both the action and the gap must be at most BRACKET_CAP_NS.
     """
     after = next((k for k, row in enumerate(rows) if row["start_ns"] >= start), None)
     if after is None or not 0 < start < end:
@@ -47,7 +53,9 @@ def transition_covered(rows, start, end):
     if after == 0:
         return False
     b = rows[after - 1]
-    return (0 < b["start_ns"] < start and b["start_ns"] < b["end_ns"] <= a["start_ns"]
+    return (end - start <= BRACKET_CAP_NS
+            and 0 < b["start_ns"] < start and b["start_ns"] < b["end_ns"] <= a["start_ns"]
+            and a["start_ns"] - b["end_ns"] <= BRACKET_CAP_NS
             and (b["end_ns"] > start or a["start_ns"] < end or b["batch"] == a["batch"]))
 
 
