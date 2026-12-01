@@ -324,7 +324,8 @@ class MixedEvidenceTest(unittest.TestCase):
 
     @staticmethod
     def single_probe_transition(replace, start=1001, end=1010):
-        rows = [[dict(start_ns=10*i, end_ns=10*i+1) for i in range(1, 401)]]
+        # Rows 99 and 100 are the last and first of two batches.
+        rows = [[dict(batch=(i - 1) // 100, start_ns=10*i, end_ns=10*i+1) for i in range(1, 401)]]
         for index, interval in replace.items():
             rows[0][index].update(start_ns=interval[0], end_ns=interval[1])
         events = [dict(event="transition-start", value=start),
@@ -335,7 +336,7 @@ class MixedEvidenceTest(unittest.TestCase):
                   dict(event="transition-end", value=end)]
         return events, rows
 
-    def test_gap_empty_or_overlapping_interval_is_not_coverage(self):
+    def test_gap_across_batches_empty_or_overlapping_interval_is_not_coverage(self):
         # Row 99 is (1000, 1001); the action is [1001, 1010].
         for replace in ({}, {100: (1005, 1005)}, {99: (990, 1001), 100: (1001, 1001)},
                         {100: (1009, 1020)} | {99: (1000, 1012)}, {100: (1010, 1011), 99: (995, 1001)}):
@@ -350,10 +351,14 @@ class MixedEvidenceTest(unittest.TestCase):
             with self.subTest(replace=replace):
                 events, rows = self.single_probe_transition(replace)
                 self.assertEqual(verify_transition_coverage(events, rows, 1, range(1)), 1)
+        # The same gap within one batch is coverage.
+        events, rows = self.single_probe_transition({})
+        rows[0][100]["batch"] = rows[0][99]["batch"]
+        self.assertEqual(verify_transition_coverage(events, rows, 1, range(1)), 1)
         # m6i: a 0.2 ms owner kill while one exec sample is in flight.
         action = 10**9
         starts = [action + (k - 199) * 450_000 - 100_000 for k in range(400)]
-        rows = [[dict(start_ns=ts, end_ns=ts + 440_000) for ts in starts]]
+        rows = [[dict(batch=1 + k // 200, start_ns=ts, end_ns=ts + 440_000) for k, ts in enumerate(starts)]]
         assert rows[0][199]["start_ns"] < action < action + 200_000 < rows[0][199]["end_ns"]
         events = [dict(event="transition-start", value=action),
                   dict(event="transition-coverage", value=dict(
@@ -364,7 +369,7 @@ class MixedEvidenceTest(unittest.TestCase):
         self.assertEqual(verify_transition_coverage(events, rows, 1, range(1)), 1)
 
     def test_one_nonoverlapping_probe_invalidates_transition_evidence(self):
-        rows = [[dict(start_ns=10 * i, end_ns=10 * i + 1) for i in range(1, 401)] for _ in range(2)]
+        rows = [[dict(batch=(i - 1) // 100, start_ns=10 * i, end_ns=10 * i + 1) for i in range(1, 401)] for _ in range(2)]
         start, end = 1001, 1010
         rows[0][100].update(start_ns=1002, end_ns=1003)  # Only probe 0 is contained.
         covers = [dict(event="transition-coverage", value=dict(

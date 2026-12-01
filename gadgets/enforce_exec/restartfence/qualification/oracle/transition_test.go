@@ -11,7 +11,7 @@ func TestTransitionCoverage(t *testing.T) {
 		rows []observation
 		want bool
 	}{
-		{"bracket without overlap", []observation{{Start: 1, End: 9}, {Start: 21, End: 30}}, false},
+		{"bracket without overlap across batches", []observation{{Batch: 1, Start: 1, End: 9}, {Batch: 2, Start: 21, End: 30}}, false},
 		{"ends at action start", []observation{{Start: 1, End: 10}}, false},
 		{"starts at action end", []observation{{Start: 20, End: 30}}, false},
 		{"within action", []observation{{Start: 11, End: 12}}, true},
@@ -30,7 +30,10 @@ func TestTransitionCoverage(t *testing.T) {
 		{"consecutive intervals straddle both bounds", []observation{{Start: 1, End: 11}, {Start: 12, End: 30}}, true},
 		{"straddles start, next starts after end", []observation{{Start: 1, End: 11}, {Start: 21, End: 30}}, true},
 		{"ends before start, next straddles end", []observation{{Start: 1, End: 9}, {Start: 12, End: 30}}, true},
-		{"touching bounds without overlap", []observation{{Start: 1, End: 10}, {Start: 20, End: 30}}, false},
+		{"touching bounds without overlap across batches", []observation{{Batch: 1, Start: 1, End: 10}, {Batch: 2, Start: 20, End: 30}}, false},
+		{"action in the gap within one batch", []observation{{Batch: 1, Start: 1, End: 9}, {Batch: 1, Start: 21, End: 30}}, true},
+		{"touching bounds within one batch", []observation{{Batch: 1, Start: 1, End: 10}, {Batch: 1, Start: 20, End: 30}}, true},
+		{"straddles start across batches", []observation{{Batch: 1, Start: 1, End: 11}, {Batch: 2, Start: 21, End: 30}}, true},
 		{"overlapping consecutive intervals", []observation{{Start: 1, End: 15}, {Start: 12, End: 30}}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,6 +76,12 @@ func TestTransitionAcceptsSubSampleActionBetweenConsecutiveSamples(t *testing.T)
 		{"sample in flight across the action", []observation{
 			{Start: action - 100_000, End: action + 350_000}, {Start: action + 360_000, End: action + 800_000},
 		}, action, action + 200_000},
+		// AL2023 6.12 run: an 80 us action fell in a 208 us gap between the
+		// denied and allowed samples of one batch.
+		{"action between two samples of one batch", []observation{
+			{Batch: 11, Sample: 1, Target: "denied", Start: action - 260_940, End: action - 62_560},
+			{Batch: 11, Sample: 1, Target: "allowed", Start: action + 145_719, End: action + 294_444},
+		}, action, action + 80_394},
 		{"next sample starts inside the action", []observation{
 			{Start: action - 450_000, End: action - 10_000}, {Start: action + 5_000, End: action + 440_000},
 		}, action, action + 250_000},

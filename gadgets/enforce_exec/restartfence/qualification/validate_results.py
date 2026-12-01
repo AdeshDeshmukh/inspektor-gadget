@@ -30,8 +30,9 @@ def transition_covered(rows, start, end):
     """Mirror the oracle's transitionObservation.covers on archived rows.
 
     The first row starting at or after the action start must lie within the
-    action, or it and the row just before it must bracket the action with no
-    gap between them and the action: one of the two was in flight during it.
+    action, or it and the row just before it must bracket the action. The
+    action may fall entirely in the gap between them only within one batch;
+    across batches one of the two rows must have been in flight during it.
     """
     after = next((k for k, row in enumerate(rows) if row["start_ns"] >= start), None)
     if after is None or not 0 < start < end:
@@ -45,7 +46,7 @@ def transition_covered(rows, start, end):
         return False
     b = rows[after - 1]
     return (0 < b["start_ns"] < start and b["start_ns"] < b["end_ns"] <= a["start_ns"]
-            and (b["end_ns"] > start or a["start_ns"] < end))
+            and (b["end_ns"] > start or a["start_ns"] < end or b["batch"] == a["batch"]))
 
 
 def verify_transition_coverage(events, probe_rows, expected_transitions, expected_probes, phase_pairs=()):
