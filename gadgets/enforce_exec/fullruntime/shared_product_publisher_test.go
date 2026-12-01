@@ -26,6 +26,7 @@ type sharedFakeCommander struct {
 	quarantineMisses         int // incomplete quarantine runs before a complete one
 	withdrawCodes            []uint32
 	recycleCodes             []uint32
+	recycleErrs              []error // per recycle call, before recycleCodes (nil: none)
 	reviseCode, withdrawCode uint32
 	routeState               SharedRouteState
 	routeAdopting            bool
@@ -102,6 +103,17 @@ func (f *sharedFakeCommander) withdraw(context.Context, uint32, uint64) (uint32,
 
 func (f *sharedFakeCommander) recycle(context.Context, uint32) (uint32, error) {
 	f.record("recycle")
+	f.mu.Lock()
+	if len(f.recycleErrs) > 0 {
+		err := f.recycleErrs[0]
+		f.recycleErrs = f.recycleErrs[1:]
+		f.mu.Unlock()
+		if err != nil {
+			return 0, err
+		}
+	} else {
+		f.mu.Unlock()
+	}
 	return f.pop(&f.recycleCodes), nil
 }
 

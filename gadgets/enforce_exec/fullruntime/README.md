@@ -364,10 +364,10 @@ image runs on every kernel the product gate admits.
 
 | Profile | Image (local reference) | Manifest digest | Index digest |
 |---|---|---|---|
-| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:06c56279ce54823742822bd130a08a85eb72197896776e31ab987493808dc51c` | `sha256:02454838ec78577649f5ca1cf805899248cf4e55c5abbd85262e92e713efa90c` |
-| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:8e17622dbcab5022a5949890bb786cb7c40c2056673a78fd6cc710badb01859a` | `sha256:143c5dc29c147eb42c54d36bc96adfb16383d8edd1d9997475e653acba5a5f52` |
-| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:d0cc2e0e1d7d5f4d8ef33a4ff825c8e4a775ea7e15c756b6b34cfe3208e9ef21` | `sha256:0a53a60dd5cd1b7857b93a069a58bfc4b4a767b5a283cbf395f8cfa2373ce8b6` |
-| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:42c478e949a4631b4ddbf06b0926f08ac1ca22f4439d0a2496112f9c99304cbf` | `sha256:f91abd628f8626f1bdfbd56f3c5316af795755afab78761f4877f93fc9d44c65` |
+| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:becb8a773ce2ce2393a5f8678cfea2d6c9b78c4a684b94ea2de993d8361bc308` | `sha256:7cdd36d4dabf365575e93c91846eb829f8754555fe79e84be7529818f0d42e6e` |
+| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:2fc43094093f63f87530d1b09edf466062706db10dbbe8f3663e94ceb8ca426d` | `sha256:833d36a0c808f680138e29e5dbabbf5556aeeb9f3640437a037f6c8b5cf39ffc` |
+| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:2a06b7047a32190df12f006255b1f82e1b157a9517bfe3bb6a69987c821c5508` | `sha256:e57a08b65911c8f9fc420bd62fd6fd1fdbd7ecb0fd24758306921d971fecfc48` |
+| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:571e570cb65ffa44f398a4946581df2f802a21df854791887c8b6a965eab65e6` | `sha256:1056b621306e5d6a9a3caf15e6ad698524e3357cf8d91c44e68bd7691c124acf` |
 
 The reference (tag) is not part of either digest.
 
@@ -1297,6 +1297,13 @@ is counted and reported with the container identity:
 - `AdoptionFinishRefused`: finish refused the adoption for any other reason.
 - `AdoptionAuthentication`: a product command failed authentication.
 - `AdoptionDeadline`: the start deadline expired.
+- `AdoptionReleaseStuck` (added to the refused slot's report, counted once
+  per release): the refused route's release (withdraw, then recycle) did
+  not complete within 30 retries (contended, unclean, or a command error:
+  all retried), or ended on another, non-retryable code. The
+  report names the step, its last code, error and attempts; the node is
+  **Degraded**; the slot stays occupied (fail-closed) and a contended step
+  keeps retrying (IG #51).
 - `AdoptionQuarantineIncomplete`: the quarantine still missed entries after
   3 attempts. **Degraded**, with the marked and missed counts. The route then
   stays latched until node teardown and is never withdrawn, in Strict or
