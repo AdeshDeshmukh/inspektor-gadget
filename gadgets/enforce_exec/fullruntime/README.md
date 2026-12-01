@@ -1299,9 +1299,10 @@ is counted and reported with the container identity:
 - `AdoptionDeadline`: the start deadline expired.
 - `AdoptionReleaseStuck` (added to the refused slot's report, counted once
   per release): the refused route's release (withdraw, then recycle) did
-  not complete within 30 retries (contended, unclean, or a command error:
-  all retried), or ended on another, non-retryable code. The
-  report names the step, its last code, error and attempts; the node is
+  not complete within 30 retries of one step (contended, unclean, or a
+  command error: all retried), or ended on another, non-retryable code. The
+  report names the step, its last code, error and attempts (refreshed on
+  every later failure, also of the next step); the node is
   **Degraded**; the slot stays occupied (fail-closed) and a contended step
   keeps retrying (IG #51).
 - `AdoptionQuarantineIncomplete`: the quarantine still missed entries after

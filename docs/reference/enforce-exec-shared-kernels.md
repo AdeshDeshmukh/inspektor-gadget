@@ -86,9 +86,10 @@ limits" and "Host contract"):
   unprotected (NotReady). A refused binding gives its slot back once its
   route is released (Audit at once, Strict when its cgroup is empty), also
   before the host removes it, and also on a slot an earlier binding used
-  (#51). A release that cannot finish is never silent: after 30 attempts
-  the slot is reported `AdoptionReleaseStuck` (step, code, error) and the
-  node is Degraded until the release completes;
+  (#51). A release that cannot finish is never silent: after 30 attempts of
+  one step (`withdraw` or `recycle`), the slot is reported
+  `AdoptionReleaseStuck` (step, code, error) and the node is Degraded until
+  the release completes;
 - withdrawal (including `Remove` of a published binding) is terminal for that
   cgroup on the node, and the Audit/Strict mode cannot change on a running
   container: both need a new container. On a live node, removing a binding

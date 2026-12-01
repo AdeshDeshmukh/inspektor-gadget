@@ -1,7 +1,7 @@
 // Copyright 2026 The Inspektor Gadget authors
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build !enforce_exec_shared_qualification
+//go:build linux && !withoutebpf && !enforce_exec_shared_qualification
 
 package fullruntime
 
@@ -171,7 +171,11 @@ func TestSharedProductRefusedSlotReuseAttached(t *testing.T) {
 				continue
 			}
 			okSlot := ok.Inspect().RouteSlot
-			out, code, err := okInit.run(ctx, "/bin/true; echo ran")
+			// Checked before the removal, which (with the cleanup) still runs.
+			if out, code, err := okInit.run(ctx, "/bin/true; echo ran"); err != nil || code != 0 || strings.TrimSpace(out) != "ran" {
+				failed++
+				t.Errorf("%s round %d: normal container on slot %d: %q %d %v, want \"ran\" 0", class.name, r, okSlot, out, code, err)
+			}
 			if err := ok.Remove(ctx, ok.Inspect().Generation); err != nil {
 				t.Errorf("%s round %d: normal Remove: %v", class.name, r, err)
 			}
@@ -179,7 +183,12 @@ func TestSharedProductRefusedSlotReuseAttached(t *testing.T) {
 			empty(okPath)
 			for deadline := time.Now().Add(30 * time.Second); !slotFree(okSlot) && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 			}
-			t.Logf("%s round %d: normal container on slot %d: %q %d %v; slot free %v; %s", class.name, r, okSlot, out, code, err, slotFree(okSlot), state(okSlot))
+			if !slotFree(okSlot) {
+				failed++
+				t.Errorf("%s round %d: normal container's slot %d still occupied after removal; %s", class.name, r, okSlot, state(okSlot))
+			} else {
+				t.Logf("%s round %d: normal container on slot %d released; %s", class.name, r, okSlot, state(okSlot))
+			}
 		}
 	}
 	if failed != 0 {

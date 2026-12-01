@@ -436,12 +436,17 @@ func (p *productRoutePublisher) release(ctx context.Context, slot uint32, cgroup
 	migrated := false // one MigratedAfterRelease report per release
 	// stuck reports the step's last result on the slot's own report
 	// (AdoptionReleaseStuck, counted once per release): never silent.
+	// Once reported, every later failure refreshes it, also one of the
+	// next step below its own threshold, so the report never names a step
+	// the release already passed.
+	reported := false
 	stuck := func(name string, attempts int, code uint32, err error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if owned == nil || p.status[slot] != owned {
 			return
 		}
+		reported = true
 		if !owned.ReleaseStuck {
 			p.counts[AdoptionReleaseStuck]++
 		}
@@ -481,7 +486,7 @@ func (p *productRoutePublisher) release(ctx context.Context, slot uint32, cgroup
 			if err == nil && code == sharedProductOK {
 				break
 			}
-			if attempts >= sharedReleaseStuckAttempts {
+			if reported || attempts >= sharedReleaseStuckAttempts {
 				stuck(name, attempts, code, err)
 			}
 			if p.sleep(p.pollCtx, time.Second) != nil {
