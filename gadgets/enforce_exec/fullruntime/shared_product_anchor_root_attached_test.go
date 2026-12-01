@@ -1050,6 +1050,13 @@ func TestAnchorRootUserNSAttached(t *testing.T) {
 			}
 			t.Logf("%s RESULT %s: %v", race.id, cl.name, tally)
 			for k := range tally {
+				// Any class: an operational bind or publish error is never
+				// a permitted outcome, so the attempt proves nothing.
+				if strings.HasPrefix(k, "bind-error") || strings.HasPrefix(k, "error ") {
+					failed++
+					t.Errorf("%s %s: %d attempts ended in %s", race.id, cl.name, tally[k], k)
+					continue
+				}
 				// Strict: an unshare before the finish is refused there
 				// (userns or mount namespace), one after publication is
 				// denied by the barrier, so an adopted Strict binding
