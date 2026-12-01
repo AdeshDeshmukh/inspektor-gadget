@@ -37,6 +37,8 @@ type fakeNodeRecords struct {
 	// identical bytes are accepted again, different bytes are EEXIST.
 	evidence                 map[[32]byte][]byte
 	appearDuringConfirmation bool
+	// onWriteReclaim and onRemoveEnrollment run inside those writes.
+	onWriteReclaim, onRemoveEnrollment func()
 	// retiredMarked is the retired-reclaim marker of this boot.
 	retiredMarked          bool
 	markErr, markedReadErr error
@@ -78,6 +80,9 @@ func (r *fakeNodeRecords) WriteEnrollment(e fenceretire.NodeEnrollment) error {
 }
 func (r *fakeNodeRecords) RemoveEnrollment(string) error {
 	*r.log = append(*r.log, "remove-record")
+	if r.onRemoveEnrollment != nil {
+		r.onRemoveEnrollment()
+	}
 	r.enrollment = nil
 	return nil
 }
@@ -108,6 +113,9 @@ func (r *fakeNodeRecords) RetiredReclaimMarked(boot string) (bool, error) {
 }
 func (r *fakeNodeRecords) WriteReclaim(boot string, id [32]byte, raw []byte) error {
 	*r.log = append(*r.log, "write-reclaim")
+	if r.onWriteReclaim != nil {
+		r.onWriteReclaim()
+	}
 	if r.reclaimErr != nil {
 		return r.reclaimErr
 	}
@@ -150,8 +158,11 @@ func (g *fakeNodeGraph) inspectPending() (nodeGraphView, error) {
 	*g.log = append(*g.log, "inspect-pending")
 	return g.pending, g.pendingErr
 }
-func (g *fakeNodeGraph) reclaim(set string) error {
+func (g *fakeNodeGraph) reclaim(ctx context.Context, set string) error {
 	*g.log = append(*g.log, "reclaim "+set)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if g.reclaimErr != nil {
 		return g.reclaimErr
 	}
@@ -775,5 +786,42 @@ func TestNodeProvisionCanceledRemovesNothing(t *testing.T) {
 	requireRefused(t, out, ReasonCanceled)
 	if !slices.Equal(f.log, []string{"inspect-graph"}) || f.records.retiredMarked || !f.graph.closed {
 		t.Fatalf("operations after cancellation = %v (marked %v)", f.log, f.records.retiredMarked)
+	}
+}
+
+// Cancellation during the evidence write or the record removal stops before
+// the next removal step; the next run resumes the same reclaim.
+func TestNodeProvisionCanceledDuringReclaimStopsBeforeNextRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hook func(*fakeNodeRecords, context.CancelFunc)
+		want []string
+	}{
+		{"during evidence write", func(r *fakeNodeRecords, cancel context.CancelFunc) { r.onWriteReclaim = cancel },
+			[]string{"inspect-graph", "mark-retired", "write-reclaim"}},
+		{"during record removal", func(r *fakeNodeRecords, cancel context.CancelFunc) { r.onRemoveEnrollment = cancel },
+			[]string{"inspect-graph", "mark-retired", "write-reclaim", "remove-record"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProvisionFixture()
+			old := provisionReceipt(0x80)
+			f.graph.names = []string{enrolledFenceDirectory}
+			f.graph.graph = nodeGraphView{receipt: old, state: retired, links: true, complete: true}
+			f.records.enrollment = recordFor(old)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			tc.hook(f.records, cancel)
+			requireRefused(t, runNodeProvision(ctx, NodeProvisionRequest{ReclaimRetired: true}, f.env), ReasonCanceled)
+			if !slices.Equal(f.log, tc.want) || !slices.Contains(f.graph.names, enrolledFenceDirectory) {
+				t.Fatalf("operations after cancellation = %v, entries %v", f.log, f.graph.names)
+			}
+
+			f.records.onWriteReclaim, f.records.onRemoveEnrollment = nil, nil
+			f.records.outcomes, f.log, f.graph.closed, f.opened = nil, nil, false, false
+			out := f.run(t, NodeProvisionRequest{ReclaimRetired: true})
+			if out.Outcome != NodeProvisionCreated || out.Reclaimed == nil || len(f.records.evidence) != 1 {
+				t.Fatalf("resumed reclaim = %+v (evidence %d)", out, len(f.records.evidence))
+			}
+		})
 	}
 }

@@ -334,11 +334,11 @@ type swapOnReclaim struct {
 	swap func() error
 }
 
-func (s swapOnReclaim) reclaim(set string) error {
+func (s swapOnReclaim) reclaim(ctx context.Context, set string) error {
 	if err := s.swap(); err != nil {
 		return err
 	}
-	return s.nodeGraphSession.reclaim(set)
+	return s.nodeGraphSession.reclaim(ctx, set)
 }
 
 // A missing parent below bpffs is ErrGraphAbsent. A graph swapped for another

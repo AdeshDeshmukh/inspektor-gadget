@@ -234,7 +234,7 @@ func readNodeGraphView(p *pinnedFence, counters bool) (nodeGraphView, error) {
 // to the pending name, so an interrupted removal leaves a pending set that the
 // same proof covers, never an incomplete published graph. Link pins go first,
 // map pins last, so a partial removal never leaves a link without its maps.
-func (g *kernelNodeGraph) reclaim(set string) error {
+func (g *kernelNodeGraph) reclaim(ctx context.Context, set string) error {
 	pending := enrolledFenceDirectory + "_tmp"
 	want, ok := g.inspected[set]
 	if !ok || set != enrolledFenceDirectory && set != pending {
@@ -247,6 +247,9 @@ func (g *kernelNodeGraph) reclaim(set string) error {
 	}
 	if st.Dev != want.Dev || st.Ino != want.Ino {
 		return fmt.Errorf("fence set %q changed since inspection", set)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if set == enrolledFenceDirectory {
 		if err := unix.Renameat2(parent, set, parent, pending, unix.RENAME_NOREPLACE); err != nil {
@@ -284,12 +287,20 @@ func (g *kernelNodeGraph) reclaim(set string) error {
 			return fmt.Errorf("unexpected fence entry %q", e.Name())
 		}
 	}
+	// A stop between groups leaves a pending set the next run can prove:
+	// no link without its maps.
 	for _, group := range [][]string{links, rest, mapPins} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for _, name := range group {
 			if err := unix.Unlinkat(fd, name, 0); err != nil {
 				return fmt.Errorf("remove fence pin %q: %w", name, err)
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := unix.Unlinkat(parent, pending, unix.AT_REMOVEDIR); err != nil {
 		return fmt.Errorf("remove pending fence directory: %w", err)

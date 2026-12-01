@@ -148,8 +148,10 @@ exists, every later reclaim or create this boot (a pending set left by an
 interrupted reclaim, a never-registered graph, or no graph at all) is refused
 `retired` unless the caller passes `ReclaimRetired` again: an interrupted
 reclaim can leave a set, or nothing, that no longer reads as retired, and
-the caller's decision must be made afresh. Nothing is removed once the run's
-context has expired; a cancelled run is refused `canceled`.
+the caller's decision must be made afresh. The reclaim checks the run's
+context before each removal step (record, rename, link pins, other pins, map
+pins, directory); a cancelled run stops there, is refused `canceled`, and the
+next run resumes the same reclaim.
 
 Every run returns its outcome (`created`, `no-op` or `refused` with a typed
 reason) and the command prints it on stdout. Once the record directory is

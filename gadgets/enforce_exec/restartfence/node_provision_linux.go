@@ -173,8 +173,9 @@ type nodeGraphSession interface {
 	inspectGraph() (nodeGraphView, error)
 	inspectPending() (nodeGraphView, error)
 	// reclaim removes the inspected enrolled graph or pending set; it refuses
-	// if the directory is not the one last inspected.
-	reclaim(set string) error
+	// if the directory is not the one last inspected, and stops between
+	// removal steps once ctx is done (the next run resumes).
+	reclaim(ctx context.Context, set string) error
 	create(ctx context.Context, confirm func() error) (enrolledGraphReceipt, error)
 	close() error
 }
@@ -386,13 +387,21 @@ func runNodeProvision(ctx context.Context, req NodeProvisionRequest, env nodePro
 		if err := env.records.WriteReclaim(boot, id, raw); err != nil {
 			return fmt.Errorf("record reclaim evidence: %w", err)
 		}
+		// Each removal step rechecks the context; a stop in between is
+		// resumed by the next run (identical evidence is accepted).
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if recorded {
 			if err := env.records.RemoveEnrollment(boot); err != nil {
 				return fmt.Errorf("remove node enrollment: %w", err)
 			}
 			recorded = false
 		}
-		if err := session.reclaim(set); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := session.reclaim(ctx, set); err != nil {
 			return fmt.Errorf("remove %s: %w", set, err)
 		}
 		out.Reclaimed = evidence
