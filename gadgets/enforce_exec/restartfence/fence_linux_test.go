@@ -36,15 +36,20 @@ func TestRefuseUnverifiedCgroupID(t *testing.T) {
 // with unified membership is an ordinary error, so no caller runs unfenced.
 func TestClassifyCgroupDecidesFromMembershipFirst(t *testing.T) {
 	const tmpfs = 0x01021994
-	if err := classifyCgroup("0::/\n", unix.CGROUP2_SUPER_MAGIC); err != nil {
+	mount := func(kind int64, err error) func() (int64, error) {
+		return func() (int64, error) { return kind, err }
+	}
+	if err := classifyCgroup("0::/\n", mount(unix.CGROUP2_SUPER_MAGIC, nil)); err != nil {
 		t.Fatalf("unified host refused: %v", err)
 	}
-	for _, mount := range []int64{unix.CGROUP2_SUPER_MAGIC, tmpfs} {
-		if err := classifyCgroup("0::/\n5:cpu:/legacy\n", mount); !errors.Is(err, ErrUnsupportedNode) {
-			t.Fatalf("hybrid membership (mount %#x) = %v, want ErrUnsupportedNode", mount, err)
+	for _, m := range []func() (int64, error){mount(unix.CGROUP2_SUPER_MAGIC, nil), mount(tmpfs, nil), mount(0, unix.ENOENT)} {
+		if err := classifyCgroup("0::/\n5:cpu:/legacy\n", m); !errors.Is(err, ErrUnsupportedNode) {
+			t.Fatalf("hybrid membership = %v, want ErrUnsupportedNode", err)
 		}
 	}
-	if err := classifyCgroup("0::/kubepods\n", tmpfs); err == nil || errors.Is(err, ErrUnsupportedNode) {
-		t.Fatalf("hidden cgroup2 mount = %v, want an ordinary error", err)
+	for _, m := range []func() (int64, error){mount(tmpfs, nil), mount(0, unix.ENOENT)} {
+		if err := classifyCgroup("0::/kubepods\n", m); err == nil || errors.Is(err, ErrUnsupportedNode) {
+			t.Fatalf("hidden or uninspectable cgroup2 mount = %v, want an ordinary error", err)
+		}
 	}
 }

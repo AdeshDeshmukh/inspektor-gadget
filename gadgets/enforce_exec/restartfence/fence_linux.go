@@ -384,22 +384,27 @@ func checkCgroupV2() error {
 	if err != nil {
 		return fmt.Errorf("read process cgroup membership: %w", err)
 	}
-	var fs unix.Statfs_t
-	if err := unix.Statfs("/sys/fs/cgroup", &fs); err != nil {
-		return fmt.Errorf("stat cgroup mount: %w", err)
-	}
-	return classifyCgroup(string(membership), int64(fs.Type))
+	return classifyCgroup(string(membership), func() (int64, error) {
+		var fs unix.Statfs_t
+		err := unix.Statfs("/sys/fs/cgroup", &fs)
+		return int64(fs.Type), err
+	})
 }
 
-// classifyCgroup decides from the process membership first. Only v1/hybrid
-// membership makes the node unsupported. Unified membership with a
-// /sys/fs/cgroup that is not cgroup2 means the host's cgroup2 mount is hidden
-// from this process, not a v1 host: that is an ordinary error, never
+// classifyCgroup decides from the process membership before the mount is
+// inspected. Only v1/hybrid membership makes the node unsupported, whatever
+// the mount shows. With unified membership, a failed mount inspection or a
+// /sys/fs/cgroup that is not cgroup2 (the host's cgroup2 mount hidden from
+// this process, not a v1 host) is an ordinary error, never
 // ErrUnsupportedNode, so a caller never runs unfenced past a graph it could
 // not inspect.
-func classifyCgroup(membership string, mountType int64) error {
+func classifyCgroup(membership string, statMount func() (int64, error)) error {
 	if !unifiedCgroupEntry(membership) {
 		return fmt.Errorf("%w: exec restart fence refuses v1/hybrid cgroup membership", ErrUnsupportedNode)
+	}
+	mountType, err := statMount()
+	if err != nil {
+		return fmt.Errorf("stat cgroup mount: %w", err)
 	}
 	if mountType != unix.CGROUP2_SUPER_MAGIC {
 		return fmt.Errorf("exec restart fence: unified cgroup membership but /sys/fs/cgroup is not cgroup2 (filesystem type %#x)", mountType)
