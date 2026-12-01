@@ -16,7 +16,10 @@ by this guard and are counted. No timeout releases the fence.
    `ErrRetired`; see its doc comment. A missing graph parent is
    `ErrGraphAbsent` only when the deepest existing ancestor is on bpffs: under
    a `/sys/fs/bpf` that is not bpffs (host bpffs not mounted) the host's graph
-   may exist unseen, so that is a plain error.
+   may exist unseen, so that is a plain error. Likewise only v1/hybrid
+   `/proc/self/cgroup` membership is `ErrUnsupportedNode`; unified membership
+   with a `/sys/fs/cgroup` that is not cgroup2 (a hidden host mount) is a
+   plain error.
 2. Register with a one-use kernel challenge. A new incarnation does not
    un-fence existing workloads. Resolve trusted host pod and container
    cgroup-v2 descriptors; PublishCensus publishes the pod mark and known
@@ -109,8 +112,10 @@ Each run, in this order:
    missing; every component owned by root and not group/other writable).
 2. Checks the node before creating anything under bpffs: the embedded object
    for the architecture, BPF LSM in the active LSM list (`$HOST_ROOT` first,
-   then `/sys/kernel/security/lsm`), cgroup v2. A node with the fleet-wide
-   qualification enrollment (`/etc/kubescape/fence-retirement`) is refused.
+   then `/sys/kernel/security/lsm`), cgroup v2 (v1/hybrid membership is
+   refused `cgroup-v1`; a hidden cgroup2 mount is `node-check-failed`). A
+   node with the fleet-wide qualification enrollment
+   (`/etc/kubescape/fence-retirement`) is refused.
 3. Creates the bpffs parent `/sys/fs/bpf/kubescape` if it is missing (only on
    bpffs, 0700, owned by root; an existing parent must already be that) and
    takes its lock without waiting. If the boot ID read while preparing the
