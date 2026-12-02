@@ -6116,14 +6116,18 @@ static long real_owner_reach_step(__u64 index, void *opaque)
 		w->mnt = parent;
 		return 0;
 	}
+	/* arm64: d_parent stays between the two d_seq reads (a fence after
+	 * the opening read and before the closing one, as the kernel's
+	 * read_seqcount_begin/retry); a failed fence is UNKNOWN. */
 	unsigned int seq = 0, again = 1;
 	if (BPF_CORE_READ_INTO(&seq, dentry, d_seq.seqcount.sequence) ||
-	    (seq & 1)) {
+	    (seq & 1) || SE_SMP_MB()) {
 		w->result = -1;
 		return 1;
 	}
 	struct dentry *up = BPF_CORE_READ(dentry, d_parent);
-	if (BPF_CORE_READ_INTO(&again, dentry, d_seq.seqcount.sequence) ||
+	if (SE_SMP_MB() ||
+	    BPF_CORE_READ_INTO(&again, dentry, d_seq.seqcount.sequence) ||
 	    again != seq) {
 		w->result = -1;
 		return 1;
@@ -8520,4 +8524,3 @@ int opaque_real_owner_work_retry_probe(struct __sk_buff *skb)
 #include "opaque_real_owner_product_publisher.h"
 #endif
 char LICENSE[] SEC("license") = "GPL";
-
