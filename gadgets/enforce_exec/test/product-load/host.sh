@@ -61,6 +61,16 @@ require_config() {
 	product_require_profiles || exit 2
 }
 
+# bundle_arch RUN: a built run's architecture comes from its bundle/arch
+# (written by build); an explicit PRODUCT_LOAD_ARCH must agree with it.
+bundle_arch() {
+	local arch
+	arch=$(cat "$1/bundle/arch" 2>/dev/null) || die "$1 has no bundle/arch (host.sh build first)"
+	[[ -z ${PRODUCT_LOAD_ARCH:-} || $PRODUCT_LOAD_ARCH == "$arch" ]] ||
+		die "PRODUCT_LOAD_ARCH=$PRODUCT_LOAD_ARCH, but $1 was built for $arch"
+	PRODUCT_LOAD_ARCH=$arch
+}
+
 cmd_build() {
 	local rd=$1 b R J obj objs rc
 	[[ ! -e $rd ]] || die "$rd exists (never overwrite evidence)"
@@ -181,6 +191,7 @@ cmd_remote() {
 	[[ -d $rd/bundle && -f $rd/run-id ]] || die "$rd has no bundle (host.sh build first)"
 	rd=$(cd -- "$rd" && pwd)
 	[[ ! -e $rd/results/kernel ]] || die "kernel already ran in $rd"
+	bundle_arch "$rd"
 	require_config
 	run=$(cat "$rd/run-id")
 	dir=/var/tmp/product-load-$run
@@ -213,6 +224,7 @@ cmd_remote() {
 
 cmd_judge() {
 	local rd=$1 rc profiles pin=()
+	bundle_arch "$rd"
 	require_config
 	profiles=$(tr ' ' ',' <<<"$PRODUCT_LOAD_PROFILES")
 	if full_selection; then
