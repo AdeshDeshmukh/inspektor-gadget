@@ -1290,7 +1290,12 @@ thresholds in `fail_closed_rate.go`):
     design (Strict denies, Audit leaves it unevaluated), which is not an
     enforcement fault of a managed task (SUB-10297). A failed open while a
     TASK exists stays class 8 (open-parent, exec) or class 1 (source
-    refusal, fork) and counts in Total.
+    refusal, fork) and counts in Total. A managed task never reaches ENTRY
+    by losing its TASK in an agent restart: the new node's route is OWNED
+    only after a root-task adoption that gives every task of the cgroup a
+    TASK, and that adoption refuses a cgroup with any task outside the
+    init's process (`AdoptionIdentity`), so such a route never becomes
+    OWNED (`TestSharedNodeRestartLineageAttached`).
   - cell 12 is **ADMISSION**: every exec admission fault of the exec reader
     (a latched, adopting or reserved route, a degraded exec-capsule
     admission, a frozen-class mismatch). Strict and invariant faults deny,
