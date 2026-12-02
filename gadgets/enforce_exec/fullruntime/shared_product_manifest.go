@@ -12,10 +12,10 @@ package fullruntime
 // sharedProductManifestMaps and sharedProductManifestPrograms are the exact
 // map and program name sets of the shared product object, generated from
 // the product objects with sha256:
-//   - 92b5bcffd47b1e856100ff50957d2dad938e1287bc2da49733822e9e724908e1
-//   - 81519928dd031c52843f5d334634214efc694b767b7e8f04939f63b439509f8c
-//   - eef249d2d01ceb949eef048508d3a2deb497efead5a4310dd46490f69dc5defb
-//   - a4527d2b2a6a33d09a3a2e94c7fbf1c3dbacc3aa0dd6493db17f9985b4426680
+//   - a881e4996890693c394f35331e198083c7c21b86bc4222f601e2850a362b444d
+//   - 0af24575b4cf972964ae4333e59c37acf47899442c6d3f9b8a6753ca59d69483
+//   - 0f74e7e39d2ff05afbbf3be6506b8d0a1c746f81f2730f34f3e7ea8d45fe7475
+//   - 35b488c95a0ef76cfeba0cccf13fcc6c062690d9fb720004ca59d8fba02bc598
 //
 // Product admission refuses any other name set (validateSharedProductManifest).
 var sharedProductManifestMaps = []string{

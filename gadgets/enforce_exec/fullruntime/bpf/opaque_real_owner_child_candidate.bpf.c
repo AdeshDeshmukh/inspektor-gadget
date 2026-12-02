@@ -8024,8 +8024,8 @@ long BPF_PROG(opaque_real_owner_reader_begin_probe, struct linux_binprm *bprm,
 		terminal_fault |= 1;
 #endif
 	struct se_unevaluated_id unevaluated = {};
-	int result =
-		real_owner_reader_begin_core(bprm, terminal_fault, &unevaluated);
+	int result = real_owner_reader_begin_core(bprm, terminal_fault,
+						  &unevaluated);
 #ifdef ENFORCE_EXEC_POOL_OPAQUE_INTERP_CONTINUATION_CANDIDATE
 	if (result & 16) {
 		/* The class is the capsule's frozen ORIGINAL class. A graph miss
