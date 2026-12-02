@@ -12,18 +12,29 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/gadgets/enforce_exec/restartfence/internal/fenceretire"
 )
 
-const enrolledHelperRoot = "/sys/fs/bpf/kubescape/" + enrolledFenceDirectory
+const enrolledHelperRoot = EnrolledGraphRoot
 
-// OpenDesignated opens only the independently enrolled existing graph. It
-// never creates pins, registers an owner, or consults the uninstall API.
-// Callers must refuse readiness on error; there is no legacy fallback.
+// OpenDesignated opens only the existing enrolled graph at EnrolledGraphRoot.
+// It never creates pins, registers an owner, or consults the uninstall API.
+// The enrollment is this boot's node-local record (written by the node-local
+// provisioner, ProvisionNodeLocal) or, when the node has none, the fleet-wide
+// qualification enrollment; a node with both is refused.
+//
+// Errors never mean "unfenced is safe" by themselves. A caller may run its
+// product engine without the fence only on these classified errors:
+// ErrGraphAbsent (no enrolled graph and no other fence-* entry),
+// ErrUnsupportedNode (no object for the architecture, or a cgroup v1 host),
+// and ErrRetired (a retired tombstone, which denies nothing). Any other error
+// leaves a graph present but not adoptable, which may keep Strict pods fenced:
+// the caller must not report the node as protected or treat it as unfenced,
+// and must not remove or replace the graph. There is no legacy fallback.
 func OpenDesignated(ctx context.Context) (*Fence, error) {
 	object, err := Object()
 	if err != nil {
 		return nil, err
 	}
 	return openEnrolledStartup(ctx, enrolledHelperRoot, object, func(ctx context.Context) (startupEnrollment, error) {
-		got, err := fenceretire.ReadStartupEnrollment(ctx)
+		got, err := fenceretire.ReadDesignatedEnrollment(ctx)
 		if err != nil {
 			return startupEnrollment{}, err
 		}
