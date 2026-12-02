@@ -86,6 +86,10 @@ type productCommander struct {
 	// image is the G020 image index (shared_product_image.go); nil: every
 	// publication carries no image (handle 0).
 	image *productImageIndex
+
+	// roots (optional) is se_binding_roots: the per-binding root mismatch
+	// count of the binding status (sharedRootMismatchReporter).
+	roots sharedBytesMap
 }
 
 type productSlot struct {
@@ -823,6 +827,24 @@ func (c *productCommander) adopting(slot uint32) (bool, uint32, error) {
 		return false, 0, err
 	}
 	return r.Adopting != 0, r.State.Class, nil
+}
+
+// rootMismatches reads the slot's root mismatch count when its anchor
+// record is the one of the binding scope (false: no anchor recorded for
+// that scope, or no roots map).
+func (c *productCommander) rootMismatches(slot uint32, scope uint64) (uint64, bool) {
+	if c.roots == nil || scope == 0 {
+		return 0, false
+	}
+	raw, err := c.roots.LookupBytes(slot)
+	if err != nil {
+		return 0, false
+	}
+	root, err := decodeSharedBindingRoot(raw)
+	if err != nil || root.Scope != scope {
+		return 0, false
+	}
+	return root.RootMismatches, true
 }
 
 func (c *productCommander) slotState(slot uint32) (sharedProductAdoptState, error) {

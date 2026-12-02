@@ -71,6 +71,8 @@ func TestSharedVerdictEventMutations(t *testing.T) {
 		{"AUDIT_UNKNOWN kept as error", "\te->error = error <= FE_ROLE_CONFLICT ? error : FE_INVALID;", "\te->error = error;"},
 		{"Audit class reports mode 2", "e->mode = class_mode == 2 && d->mode == 2 ? 2 : 1;", "e->mode = d->mode == 2 ? 2 : 1;"},
 		{"fault reports allow", "\t\te->deny = 1;\n\t\te->mode = class_mode;\n\t\te->error = FE_INVALID;", "\t\te->mode = class_mode;\n\t\te->error = FE_INVALID;"},
+		{"uncertain_deny dropped", "(d->audit_unknown & FE_AUDIT_GLOBAL_SUPPRESS) ? 1 : 0;", "0;"},
+		{"uncertain_deny from any uncertainty", "(d->audit_unknown & FE_AUDIT_GLOBAL_SUPPRESS) ? 1 : 0;", "1;"},
 		{"unknown path copied", "\tif (f && !(e->facts_unknown & SE_VERDICT_UNKNOWN_TARGET_PATH)) {", "\tif (f) {"},
 		{"task cookie dropped", "\te->task_cookie = m->task_cookie;\n", "\n"},
 		{"load epoch dropped", "\te->load_epoch = se_verdict_load_epoch;\n", "\n"},
@@ -161,8 +163,8 @@ func TestSharedVerdictEventLegacyPrefix(t *testing.T) {
 	legacy := sharedBTFMembers(t, spec, "event")
 	check := func(label string, shared []sharedBTFMember) {
 		t.Helper()
-		if len(shared) != len(legacy)+8 {
-			t.Fatalf("%s: %d members, want the %d legacy + 8 additive", label, len(shared), len(legacy))
+		if len(shared) != len(legacy)+9 {
+			t.Fatalf("%s: %d members, want the %d legacy + 9 additive", label, len(shared), len(legacy))
 		}
 		for i, m := range legacy {
 			if shared[i] != m {
@@ -173,7 +175,7 @@ func TestSharedVerdictEventLegacyPrefix(t *testing.T) {
 		for _, m := range shared[len(legacy):] {
 			names = append(names, fmt.Sprintf("%s@%d/%d", m.name, m.offset, m.size))
 		}
-		if got := strings.Join(names, " "); got != "exec_class@324/4 scope@328/8 exec_id@336/8 pass@344/4 uncertain@348/4 facts_unknown@352/4 task_cookie@360/8 load_epoch@368/8" {
+		if got := strings.Join(names, " "); got != "exec_class@324/4 scope@328/8 exec_id@336/8 pass@344/4 uncertain@348/4 facts_unknown@352/4 uncertain_deny@356/4 task_cookie@360/8 load_epoch@368/8" {
 			t.Fatalf("%s: additive members %s", label, got)
 		}
 	}

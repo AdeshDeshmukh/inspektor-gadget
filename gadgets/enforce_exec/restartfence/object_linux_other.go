@@ -12,5 +12,5 @@ import (
 
 // Object refuses to attest an embedded fence on an unqualified architecture.
 func Object() ([]byte, error) {
-	return nil, fmt.Errorf("no embedded exec restart fence for linux/%s", runtime.GOARCH)
+	return nil, fmt.Errorf("%w: no embedded exec restart fence for linux/%s", ErrUnsupportedNode, runtime.GOARCH)
 }

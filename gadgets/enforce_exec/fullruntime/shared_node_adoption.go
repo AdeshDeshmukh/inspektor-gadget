@@ -21,6 +21,22 @@ type sharedAdoptionReporter interface {
 	adoptionReport() ([]SharedAdoptionStatus, map[string]uint64)
 }
 
+// sharedRootMismatchReporter is implemented by a publisher whose kernel
+// records the binding root anchor (the product publisher): the count of the
+// binding's exec passes whose path facts were all UNKNOWN for the root
+// bracket (a root other than the anchor, or an fs_struct root/cwd change
+// during the pass), for the binding status (SharedBindingStatus.RootMismatches).
+type sharedRootMismatchReporter interface {
+	rootMismatches(slot uint32, scope uint64) (uint64, bool)
+}
+
+func (p *productRoutePublisher) rootMismatches(slot uint32, scope uint64) (uint64, bool) {
+	if r, ok := p.cmd.(sharedRootMismatchReporter); ok {
+		return r.rootMismatches(slot, scope)
+	}
+	return 0, false
+}
+
 // sharedRouteRecycler is implemented by a publisher whose withdrawn routes
 // must be recycled before their slot is reused (G4). Recycle returns nil
 // once the slot is free, errSharedRecycleContended while TASK credits of the

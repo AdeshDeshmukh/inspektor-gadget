@@ -233,7 +233,7 @@ func TestProductPublisherSourcePins(t *testing.T) {
 		{"adopt_publish reports a failed release as possibly published", "return status == SE_OL_OK && !released ? 0 : 1;"},
 		// L-4: per-slot cap on the shared adopted set.
 		{"adopted set per-slot cap", "if (recorded >= SE_PROFILE_TASK_QUOTA ||\n\t\t    bpf_map_update_elem(&opaque_real_adopted, &key, &value,\n\t\t\t\t\tBPF_NOEXIST)) {"},
-		{"adopt_state wire", "_Static_assert(sizeof(struct opaque_real_adopt_state) == 120,"},
+		{"adopt_state wire", "_Static_assert(sizeof(struct opaque_real_adopt_state) == 128,"},
 		{"quarantine through the birth quarantine", "if (real_owner_birth_quarantine(key->task, value->cookie,\n\t\t\t\t\tvalue->locator))"},
 	} {
 		if !strings.Contains(product, squashSpace(pin.text)) {
@@ -489,6 +489,13 @@ func TestProductPublisherSourcePins(t *testing.T) {
 		"tgid": "__u32", "pid": "__u32", "flags": "__u32",
 		"nsproxy,mnt_ns,ns.inum": "__u32",
 		"cgroups,dfl_cgrp,kn,id": "__u64", "start_boottime": "__u64",
+		// real_owner_task_ns_root (the finish's root rule).
+		"fs": "ptr", "nsproxy,mnt_ns": "ptr", "root.mnt": "ptr", "root.dentry": "ptr",
+		"mnt_root": "ptr", "root": "ptr", "mnt_parent": "ptr", "mnt_mountpoint": "ptr",
+		"mnt.mnt_root": "ptr", "ns.inum": "__u32", "mnt_id": "__u32",
+		"d_inode,i_ino": "__u64", "d_sb,s_dev": "__u32",
+		// real_owner_task_host_userns (the finish's user namespace rule).
+		"real_cred": "ptr", "user_ns": "ptr",
 	}
 	reads := regexp.MustCompile(`BPF_CORE_READ_INTO\(&(\w+),\s*\w+,\s*([^)]*)\)`).FindAllStringSubmatchIndex(header, -1)
 	if len(reads) == 0 {
@@ -508,7 +515,11 @@ func TestProductPublisherSourcePins(t *testing.T) {
 			t.Errorf("CO-RE read of %q into %s: field width not in the pinned table", field, dst)
 			continue
 		}
-		decls := regexp.MustCompile(`(__u32|__u64)[^;()]*\b`+dst+`\b[^;()]*;`).FindAllStringSubmatch(header[:m[0]], -1)
+		// A pointer field's destination is a struct pointer (8 bytes).
+		decls := regexp.MustCompile(`(__u32|__u64|struct \w+ \*)[^;()]*\b`+dst+`\b[^;()]*;`).FindAllStringSubmatch(header[:m[0]], -1)
+		if len(decls) > 0 && want == "ptr" && strings.HasPrefix(decls[len(decls)-1][1], "struct ") {
+			continue
+		}
 		if len(decls) == 0 || decls[len(decls)-1][1] != want {
 			t.Errorf("CO-RE read of %q into %s: destination is not %s", field, dst, want)
 		}

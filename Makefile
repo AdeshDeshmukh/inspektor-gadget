@@ -392,6 +392,14 @@ enforce-exec-product-load:
 	@test -n "$(ENFORCE_EXEC_PRODUCT_LOAD_TARGET)" || { echo "set ENFORCE_EXEC_PRODUCT_LOAD_TARGET (ssh target)" >&2; exit 2; }
 	gadgets/enforce_exec/test/product-load/host.sh all $(ENFORCE_EXEC_PRODUCT_LOAD_RUN) $(ENFORCE_EXEC_PRODUCT_LOAD_TARGET)
 
+# The root anchor kernel-test image (gadgets/enforce_exec/test/anchor-root/README.md),
+# built from the same pinned Debian image; amd64 only.
+ENFORCE_EXEC_ANCHOR_ROOT_IMAGE ?= enforce-exec-anchor-root:latest
+.PHONY: enforce-exec-anchor-root-image
+enforce-exec-anchor-root-image:
+	docker build --build-arg BASE=$(ENFORCE_EXEC_PRODUCT_IMAGE) \
+		-t $(ENFORCE_EXEC_ANCHOR_ROOT_IMAGE) gadgets/enforce_exec/test/anchor-root
+
 .PHONY: clang-format-outside-docker
 clang-format-outside-docker:
 	find ./ -type f \( \( -iname '*.h' ! -iname "vmlinux.h" \) -o -iname '*.c' \) -execdir $(CLANG_FORMAT) -i {} \;

@@ -31,6 +31,13 @@ struct shared_verdict_event {
 	__u32 pass; /* 0..5, SE_VERDICT_PASS_UNKNOWN for a fault */
 	__u32 uncertain; /* the verdict rests on an UNKNOWN fact */
 	__u32 facts_unknown; /* SE_VERDICT_UNKNOWN_* bits */
+	/* 1: an Audit decision (error 0, uncertain 1) in which a deny could
+	 * not be decided because of an UNKNOWN fact: an Audit deny rule whose
+	 * match was UNKNOWN, or the Audit deny fallback reached only because an
+	 * Audit allow rule's match was UNKNOWN (FE_AUDIT_GLOBAL_SUPPRESS in the
+	 * decision's audit_unknown). 0 otherwise, and on every fault or
+	 * fail-closed event. In the former tail padding (ABI 1 unchanged). */
+	__u32 uncertain_deny;
 	/* The exec'ing TASK's identity cookie (receipt cookie; node-wide
 	 * sequence of the loaded collection). (task_cookie, exec_id) is unique
 	 * per node; host_pid is informational. 0 without a receipt. */
@@ -55,6 +62,9 @@ _Static_assert(__builtin_offsetof(struct shared_verdict_event, scope) == 328,
 _Static_assert(__builtin_offsetof(struct shared_verdict_event, facts_unknown) ==
 		       352,
 	       "verdict event ABI 1");
+_Static_assert(__builtin_offsetof(struct shared_verdict_event,
+				  uncertain_deny) == 356,
+	       "verdict event ABI 1: the former padding");
 _Static_assert(__builtin_offsetof(struct shared_verdict_event, task_cookie) ==
 		       360,
 	       "verdict event ABI 1");
@@ -179,6 +189,9 @@ se_verdict_event_fill(struct shared_verdict_event *e, const struct fe_facts *f,
 		e->deny = d->deny ? 1 : 0;
 		e->mode = class_mode == 2 && d->mode == 2 ? 2 : 1;
 		e->uncertain = error == FE_AUDIT_UNKNOWN || d->audit_unknown;
+		e->uncertain_deny =
+			e->uncertain &&
+			(d->audit_unknown & FE_AUDIT_GLOBAL_SUPPRESS) ? 1 : 0;
 		return 0;
 	}
 	e->deny = 1;

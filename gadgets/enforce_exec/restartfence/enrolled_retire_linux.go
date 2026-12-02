@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -67,6 +68,15 @@ func lockExistingEnrolledGraph(root string, object []byte, nonblocking bool) (_ 
 		return nil, nil, err
 	}
 	parent, err := lockPinRootMode(root, false, enrolledPinProfile, nonblocking)
+	if errors.Is(err, unix.ENOENT) {
+		// Without the parent there is no fence-* entry at all, but only if
+		// the missing path is below bpffs: under an unmounted /sys/fs/bpf
+		// the host's graph may exist and is merely invisible.
+		if onBPFFS, statErr := deepestAncestorOnBPFFS(filepath.Dir(root)); statErr != nil || !onBPFFS {
+			return nil, nil, errors.Join(fmt.Errorf("enrolled fence parent is missing outside bpffs: %w", err), statErr)
+		}
+		return nil, nil, fmt.Errorf("%w: enrolled fence parent is absent: %w", ErrGraphAbsent, err)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -86,7 +96,8 @@ func lockExistingEnrolledGraph(root string, object []byte, nonblocking bool) (_ 
 		return nil, nil, err
 	}
 	if !present {
-		return nil, nil, fmt.Errorf("existing enrolled fence is absent: %w", unix.ENOENT)
+		// The sibling check above already refused any other fence-* entry.
+		return nil, nil, fmt.Errorf("%w: existing enrolled fence is absent: %w", ErrGraphAbsent, unix.ENOENT)
 	}
 	if !p.hasEnrolledReceipt() {
 		return nil, nil, errEnrolledGraphIdentity
@@ -198,4 +209,20 @@ func retireMatchingGraph(want, observed enrolledGraphReceipt, write func() error
 		return fmt.Errorf("enrolled fence retirement was not attested")
 	}
 	return nil
+}
+
+// deepestAncestorOnBPFFS reports whether the deepest existing ancestor of
+// path (path itself included) is on bpffs.
+func deepestAncestorOnBPFFS(path string) (bool, error) {
+	for {
+		var fs unix.Statfs_t
+		err := unix.Statfs(path, &fs)
+		if err == nil {
+			return fs.Type == unix.BPF_FS_MAGIC, nil
+		}
+		if !errors.Is(err, unix.ENOENT) || path == filepath.Dir(path) {
+			return false, fmt.Errorf("statfs %s: %w", path, err)
+		}
+		path = filepath.Dir(path)
+	}
 }

@@ -40,7 +40,8 @@ type RetirementReceipt struct {
 // the state back.
 //
 // It checks only the local enrollment: that the graph is the one this node's
-// startup enrollment names. It does not authorize the uninstall itself; that
+// designated enrollment (the node-local record, or else the fleet-wide one)
+// names. It does not authorize the uninstall itself; that
 // authorization is entirely the caller's recheck.
 func RetireDesignatedByOwner(ctx context.Context, recheck func(context.Context) error) (RetirementReceipt, error) {
 	object, err := Object()
@@ -49,7 +50,7 @@ func RetireDesignatedByOwner(ctx context.Context, recheck func(context.Context) 
 	}
 	return retireDesignatedByOwner(ctx, func(ctx context.Context, confirm func(context.Context) (enrolledGraphReceipt, error), recheck func(context.Context) error) error {
 		return retireEnrolledGraph(ctx, enrolledHelperRoot, object, confirm, recheck)
-	}, fenceretire.ReadStartupEnrollment, recheck)
+	}, fenceretire.ReadDesignatedEnrollment, recheck)
 }
 
 // The seam stays private and is bound to the fixed root and reader above.
