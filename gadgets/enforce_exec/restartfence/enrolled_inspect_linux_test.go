@@ -22,11 +22,15 @@ type fakeNodeGraphReader struct {
 	recheckErr error
 	closeErr   error
 	onState    func()
+	onEntries  func()
 	calls      []string
 }
 
 func (f *fakeNodeGraphReader) entries() ([]string, error) {
 	f.calls = append(f.calls, "entries")
+	if f.onEntries != nil {
+		f.onEntries()
+	}
 	return f.names, f.entriesErr
 }
 
@@ -149,6 +153,28 @@ func TestInspectNodeGraphCanceledDuringRead(t *testing.T) {
 	if r.calls[len(r.calls)-1] != "close" {
 		t.Fatalf("reader not closed: %v", r.calls)
 	}
+}
+
+// A cancellation during open or entries is never reported as Absent: every
+// successful result is checked against ctx (Copilot on #60).
+func TestInspectNodeGraphCanceledBeforeAbsent(t *testing.T) {
+	t.Run("during open", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		got, err := inspectNodeGraph(ctx, func() (nodeGraphReader, bool, error) { cancel(); return nil, true, nil })
+		if got != NodeGraphUnknown || !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled during open = %v, %v", got, err)
+		}
+	})
+	t.Run("during entries", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		r := &fakeNodeGraphReader{onEntries: cancel}
+		if got, err := inspectNodeGraph(ctx, openFake(r)); got != NodeGraphUnknown || !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled during entries = %v, %v", got, err)
+		}
+		if r.calls[len(r.calls)-1] != "close" {
+			t.Fatalf("reader not closed: %v", r.calls)
+		}
+	})
 }
 
 // Without root the kernel reader never gets past the trusted-ancestor walk,

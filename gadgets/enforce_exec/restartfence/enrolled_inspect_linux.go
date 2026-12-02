@@ -112,6 +112,11 @@ func inspectNodeGraph(ctx context.Context, open func() (nodeGraphReader, bool, e
 		return NodeGraphUnknown, err
 	}
 	if absent {
+		// Every successful result is checked against ctx: a canceled
+		// inspection is Unknown, whatever it read.
+		if err := ctx.Err(); err != nil {
+			return NodeGraphUnknown, err
+		}
 		return NodeGraphAbsent, nil
 	}
 	// A result is returned only with every descriptor closed; a failed
@@ -127,6 +132,9 @@ func inspectNodeGraph(ctx context.Context, open func() (nodeGraphReader, bool, e
 		return NodeGraphUnknown, err
 	}
 	if len(names) == 0 {
+		if err := ctx.Err(); err != nil {
+			return NodeGraphUnknown, err
+		}
 		return NodeGraphAbsent, nil
 	}
 	if len(names) != 1 || names[0] != enrolledFenceDirectory {
