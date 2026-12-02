@@ -248,7 +248,26 @@ checks again that the directory it read is still the published one and still
 the only `fence-*` entry. Retirement is terminal (no writer replaces the
 retired state, and a new graph is published only after the retired one is
 reclaimed), so a graph that was retired when read and is still the only
-published entry afterwards was retired throughout.
+published entry afterwards was retired throughout. A kernel test reclaims
+the graph between the read and the recheck (with and without publishing a
+fresh one) and gets `NodeGraphUnknown`.
+
+Two limits for callers:
+
+- `NodeGraphAbsent` is not rechecked and trusts the view: the caller must
+  make sure `EnrolledGraphRoot`'s bpffs is the host's. node-agent's dormant
+  agent checks that the container's `/sys/fs/bpf` is the host bpffs (same
+  device) and that its fence parent is the host's own directory (same
+  device and inode) before it relies on the result.
+- The identity checks use this binary's `Object()`. A tombstone left by
+  another fence ELF (an older or newer image, another object digest) reads
+  `NodeGraphUnknown`, not `NodeGraphRetired`, until the node reboots (or
+  until an agent with that object reclaims it).
+- While an inspection runs it holds the graph's link descriptors, and a held
+  link stays attached even after its pin is removed. A reclaim that runs
+  during the inspection therefore leaves the old programs attached until the
+  inspection closes them, which is a matter of milliseconds. They deny
+  nothing in a retired graph, and the reclaim itself still succeeds.
 
 ## Emergency removal (break-glass)
 
