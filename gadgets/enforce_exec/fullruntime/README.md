@@ -128,7 +128,9 @@ fault, on the `verdict` datasource (ring `opaque_real_verdict_events`,
 image annotation `enforce-exec-shared-event-abi: "1"`). The layout is
 `full/shared_verdict_event.h`: the legacy `enforce_exec_full` event byte for
 byte up to `error`, then `exec_class`, `scope`, `exec_id`, `pass`,
-`uncertain`, `facts_unknown`, `task_cookie` and `load_epoch`.
+`uncertain`, `facts_unknown`, `uncertain_deny` (u32, in the former padding
+at offset 356: the struct stays 376 bytes, event ABI "1"), `task_cookie`
+and `load_epoch`.
 
 - **Correlation contract.** Consumers key an exec on `(load_epoch,
   task_cookie, exec_id)`, unique per node: `load_epoch` is the random
@@ -142,7 +144,15 @@ byte up to `error`, then `exec_class`, `scope`, `exec_id`, `pass`,
   is `SharedCompiled.Program.Rules[i]`. A fault event carries the exec's
   identity when its receipt is still present, 0 otherwise.
 - **Verdict.** `deny && mode == 2` is exactly the LSM denial. `error` is
-  0..3: an Audit UNKNOWN fact is `error 0` with `uncertain 1`; a Strict
+  0..3: an Audit UNKNOWN fact is `error 0` with `uncertain 1`.
+  `deny` then reports what the known facts decided (often the fallback
+  allow), so an Audit UNKNOWN on a deny rule would look like a plain allow:
+  `uncertain_deny 1` says a deny could not be decided because of an UNKNOWN
+  fact (an Audit deny rule whose match was UNKNOWN, or the Audit deny
+  fallback reached only because an Audit allow rule's match was UNKNOWN;
+  the evaluator's `FE_AUDIT_GLOBAL_SUPPRESS`). It is 1 only with
+  `uncertain 1` and `error 0`, and 0 on every fail-closed and fault event.
+  A Strict
   UNKNOWN fact (`error 2`) or role conflict (`error 3`) reports the class
   verdict `deny 1 mode 2`. Faults (user decision D1): Strict `deny 1 mode 2
   error 1`, Audit `deny 1 mode 1 error 1`, `pass` 4294967295, every
@@ -364,10 +374,10 @@ image runs on every kernel the product gate admits.
 
 | Profile | Image (local reference) | Manifest digest | Index digest |
 |---|---|---|---|
-| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:99273bfbac254288861512ae6e6ad8f0125ae9815e6d3328690d1d8c36aea1b8` | `sha256:49841ce1ec6ba198f4084d17944d2280bee4636811b99cf6f5b041a6edbb211b` |
-| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:75284ffcadd04330d0bf536db9be00b28a9b9defe67f1694cf3ef2b475d0fac6` | `sha256:b81e0b0256fa4631a0478e7cd84179cabd89331689b336986ace90f7a901fc58` |
-| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:e6f1d79a6a992cdac6f048f2793b7f98f98c6b1ec2a544c3c72c4e2efc633845` | `sha256:fcefdf23fbea0238907e8581c893787edd08d26dfc3d6ec2fe356b44e75a864e` |
-| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:4e7af9fdea5dc1de1189b78b8ccdd1507db21c35aef97e89530fa3bfbbb50f7e` | `sha256:78a6690bf35543a7a1b373c54f1e64fccd3658bd2dbcffe55241601f793e9975` |
+| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:97c001127600cec2431522b645a6685aa7b255cf986b44d16498b8a734e4feb2` | `sha256:9bb629ad6f5a1da42bcde0a4e5a9d2e6d457465994affd42b0e0edd18519e1da` |
+| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:006390e91b2a770083320db28e05099f0166ed39c00f385a60b184dee341262f` | `sha256:bbe886dd9b1093a039bc2841c246a4027732ac9e8a32651b163d1555f7f285e8` |
+| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:17cc81a7ccdf17ea2298862e2e682b1a2f383baa88ec0c9165eba6ab8141133a` | `sha256:98202516ca4a89df73cd37d5f9472115051a9c5d8840befc42e0f2bc2e093e71` |
+| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:f18ec1c473b4db5ff97bbec7f2b27e9d56cd9563f40e0d633825add0498cc3f2` | `sha256:1cab3cd2cdf8ec3621d58aa9a011114b086dc80866eddb4e3524b409ac79fe85` |
 
 The reference (tag) is not part of either digest.
 
@@ -1294,6 +1304,15 @@ is counted and reported with the container identity:
 - `AdoptionThreadExited`: an adopted thread exited mid-adoption.
 - `AdoptionCloneRefused`: a fork or clone was refused while adopting, for
   example a Go init creating threads.
+- `AdoptionRootNotNamespaceRoot`: at the finish, the init's fs root is not
+  the root of its mount namespace (it chrooted before the finish), or that
+  could not be proven (a failed read). See
+  [the root rule](#accepted-residuals-root-anchor-and-mounts).
+- `AdoptionUserNamespaceNotHost`: at the finish, the init's credentials are
+  not in the initial user namespace (`real_cred->user_ns->ns.inum` is not
+  `PROC_USER_INIT_INO`), or that could not be read. This refuses
+  `hostUsers: false` pods, and an init that entered a user namespace of its
+  own before the finish.
 - `AdoptionFinishRefused`: finish refused the adoption for any other reason.
 - `AdoptionAuthentication`: a product command failed authentication.
 - `AdoptionDeadline`: the start deadline expired.
@@ -1607,17 +1626,87 @@ link).
 
 ## Accepted residuals: root anchor and mounts
 
-**H1 root anchor recorded at Bind (accepted residual, review 2026-11-13).**
-Every path fact is anchored to the binding's root, recorded by the kernel at
-the adoption finish from the adopted init (its fs root: mount id, inode,
+<a id="root-anchor-rule-at-the-adoption-finish"></a>
+**H1 root anchor and the root rule at the adoption finish.** Every path
+fact is anchored to the binding's root, recorded by the kernel at the
+adoption finish from the adopted init (its fs root: mount id, inode,
 device, and its mount namespace); an exec whose root differs, or whose
-`fs_struct` root changes while the pass's paths are read (a sibling thread or
-`CLONE_FS` task calling `chroot`), has every path fact UNKNOWN
-(`SE_PF_ROOT_MISMATCH`). The anchor is whatever root the init has at that
-moment: a workload that chroots BEFORE Bind chooses its own anchor. Accepted:
-code running before Bind is the container runtime and the container's init,
-trusted at adoption (the same trust boundary as the D3/D4 residuals above);
-everything after adoption is held to the recorded anchor.
+`fs_struct` root changes while the pass's paths are read (a sibling thread
+or `CLONE_FS` task calling `chroot`), has every path fact UNKNOWN
+(`SE_PF_ROOT_MISMATCH`).
+
+The finish records the anchor only if the init's root is the root of its
+mount namespace (`real_owner_task_ns_root`): the root dentry is its mount's
+root (`fs->root.dentry == fs->root.mnt->mnt_root`), and that mount is on the
+stack of mounts on the namespace's absolute root (each mount on the walk is
+mounted on its parent's root dentry, up to `mnt_ns->root`, at most 7
+parent hops). That is the root a fresh task of the namespace gets
+(`setns(2)`). An init that chrooted before the finish, into a subdirectory
+or into another mount (an emptyDir, a bind mount), is refused with
+`AdoptionRootNotNamespaceRoot` (Strict and Audit); so is a root the rule
+cannot read or a deeper stack (fail closed). runc with `pivot_root` gives
+one or two hops; the hop assumption is measured only there (see "Runtimes
+measured" below): a runtime that stacks more would have its containers
+refused, never adopted on a wrong root. Every
+field is read once, from one `fs_struct` and one `mnt_namespace` pointer,
+under RCU, and the anchor is the pair the rule checked. After the route is
+published, the [root barrier](#root-barrier) denies a Strict task's chroot,
+so a Strict init cannot leave the checked root between the finish and its
+execs. This replaces the earlier accepted residual (a workload that chrooted
+before Bind chose its own anchor), which relied on code before Bind being
+trusted.
+
+The finish also requires the init to be in the initial user namespace
+(`real_owner_task_host_userns`: `real_cred->user_ns->ns.inum ==
+PROC_USER_INIT_INO`, read once under RCU; unreadable refuses), else
+`AdoptionUserNamespaceNotHost`, Strict and Audit. `unshare(CLONE_NEWUSER)`
+alone changes neither the mount namespace nor the root, so the other
+adoption checks pass; without this rule such a binding would be committed
+for an init the host can no longer attest (every later lease check fails,
+so the workload freezes its own policy revisions). After publication the
+[root barrier](#root-barrier) denies a Strict task's `userns_create`; an
+Audit task may still create one after the finish (not covered). By design
+this refuses `hostUsers: false` pods, in Audit as in Strict (they were
+adopted before this rule): inside a user namespace of its own a pod can
+mount and `pivot_root`, so even its Audit facts would be unreliable.
+
+Still accepted: a root lower on the same stack (a mount shadowed by another
+mount on `/`). Building one needs `CAP_SYS_ADMIN`, and entering it needs a
+descriptor of the shadowed mount. The rule does not compare the anchor with
+the root user space attested (`{mnt_id, dev, ino}`): the namespace is
+already the attested one (`init_mntns`), and its root is fixed without
+`CAP_SYS_ADMIN`.
+
+**Audit: a chroot after adoption blinds path facts (reported).** The root
+barrier covers Strict bindings only. An Audit workload holding
+`CAP_SYS_CHROOT` can chroot after adoption: its execs then have every path
+fact UNKNOWN (in `facts_unknown`), never blocked. Such an exec is reported
+`uncertain` only when a rule evaluates one of those facts; a rule that
+reads no path fact (a UID-only rule) leaves `uncertain` unset. Each such pass is
+counted node-wide (`SE_PF_ROOT_MISMATCH`, `FactHealth().RootMismatch`) and
+per binding (`root_mismatches` in `se_binding_roots`, reported as
+`SharedBindingStatus.RootMismatches` once `RootAnchored`; zeroed when the
+finish records the anchor). It is a report, never a Fault.
+
+The count is of evaluated exec passes, not execs (a `#!` script or a
+binfmt_misc interpreter adds a pass), and at most one per pass. It also
+counts every pass whose `fs_struct` sequence count was odd or changed while
+its paths were read, with the root intact: any `chroot`, `chdir` or
+`fchdir` by the exec'ing task or by a task sharing its `fs_struct` (a
+sibling thread, a `CLONE_FS` child) racing the pass. Those passes have every
+path fact UNKNOWN too (fail closed), so a nonzero count is not by itself
+proof of a chroot: a workload whose threads change directory while another
+thread execs can produce it.
+
+**Runtimes measured.** The root rule, the user namespace rule, the
+post-adoption probes and the Audit root mismatch report are measured with
+runc using `pivot_root`, on Debian 13 (6.12) and Ubuntu 26.04 (7.0)
+(`shared_product_anchor_root_attached_test.go`, helper image in
+`gadgets/enforce_exec/test/anchor-root`). Not measured yet: crun, runc with
+`no_pivot` (`MS_MOVE` then `chroot`), AL2023 and Bottlerocket. A runtime
+whose container root breaks the hop assumption has its containers refused
+(`AdoptionRootNotNamespaceRoot`), never adopted on a wrong root. Kata
+(VM-isolated containers) is out of scope.
 
 **Mount over a path after adoption (accepted residual).** The
 anchor detects a root change; it does not prevent a mount. A mount over a

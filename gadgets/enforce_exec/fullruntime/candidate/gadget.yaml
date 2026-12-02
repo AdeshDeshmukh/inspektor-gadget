@@ -94,6 +94,9 @@ datasources:
       facts_unknown:
         annotations:
           description: bitmask of unknown facts (target path, uid, ancestors, fs, argv, stdin, actor path, image)
+      uncertain_deny:
+        annotations:
+          description: 1 when an uncertain Audit decision (error 0, uncertain 1) left a deny undecided by an unknown fact (an Audit deny rule whose match was unknown, or the Audit deny fallback reached because an Audit allow rule's match was unknown); 0 otherwise and on every fault
       task_cookie:
         annotations:
           description: identity cookie of the exec'ing task (node-unique within one collection load; restarts on reload); (load_epoch, task_cookie, exec_id) identifies one exec, host_pid is informational

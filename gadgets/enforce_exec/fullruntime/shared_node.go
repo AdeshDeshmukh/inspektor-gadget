@@ -144,6 +144,20 @@ type SharedBindingStatus struct {
 	// RevisionDrainTimeout or RevisionObjectStarved, with the RETIRING
 	// record's holders); nil otherwise. Never NotReady on its own.
 	Revision *SharedRevisionStatus
+	// RootMismatches is the per-binding SE_PF_ROOT_MISMATCH: the number of
+	// this binding's evaluated exec PASSES (not execs: a #! script or a
+	// binfmt interpreter is one pass each; at most one count per pass)
+	// whose path facts were all UNKNOWN because the task's root was not the
+	// binding's root anchor (a chroot after adoption), or because its
+	// fs_struct sequence count was odd or changed while the pass read its
+	// paths (any root or cwd change by the task or a task sharing its
+	// fs_struct, e.g. a sibling thread's chdir, even with the root intact).
+	// Strict denies a rule that consults such a fact, Audit reports it
+	// uncertain. Reported once the kernel recorded the anchor of this
+	// binding's route (RootAnchored; zeroed by that finish); a report only,
+	// never a Fault.
+	RootMismatches uint64
+	RootAnchored   bool
 	// MigrationOutUnenforced labels the accepted G019 residual (gap 5, user
 	// decisions D1/U3; design section 10) on every published Strict route:
 	// a TASK-carrying task moved out of this cgroup into an unrouted one is
@@ -704,6 +718,9 @@ func (s *BindingSession) Inspect() SharedBindingStatus {
 			if st, reported := r.revisionReport(status.RouteSlot); reported {
 				status.Revision = &st
 			}
+		}
+		if r, ok := publisher.(sharedRootMismatchReporter); ok && route.published {
+			status.RootMismatches, status.RootAnchored = r.rootMismatches(status.RouteSlot, route.state.Scope)
 		}
 	}
 	return status

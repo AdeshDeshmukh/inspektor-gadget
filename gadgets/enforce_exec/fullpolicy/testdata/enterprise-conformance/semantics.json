@@ -10,7 +10,7 @@
       "cases": [
         {"name": "deny-cancels-role-proposal",
          "facts": {"RoleBootstrap": true},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "grant", "Origin": "authored", "Action": "allow", "Mode": "enforce"}, {"PolicyID": "q", "Revision": "r1", "Rule": "block", "Origin": "authored", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"p": true}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "grant", "Origin": "authored", "Action": "allow", "Mode": "enforce"}, {"PolicyID": "q", "Revision": "r1", "Rule": "block", "Origin": "authored", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"p": true}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -22,10 +22,10 @@
       "cases": [
         {"name": "foreign-allow-suppresses-default",
          "facts": {"TargetPath": "/bin/tool"},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "q", "Revision": "r1", "Rule": "allow", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "q", "Revision": "r1", "Rule": "allow", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "unmatched-deny-defaults",
          "facts": {"TargetPath": "/bin/other"},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "q", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "q", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -36,10 +36,10 @@
       "cases": [
         {"name": "known-audit-deny-is-not-enforced",
          "facts": {"TargetPath": "/bin/tool"},
-         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "audit-deny", "Origin": "authored", "Action": "deny", "Mode": "audit"}, {"PolicyID": "p", "Revision": "r1", "Rule": "enforce-allow", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "audit-deny", "Origin": "authored", "Action": "deny", "Mode": "audit"}, {"PolicyID": "p", "Revision": "r1", "Rule": "enforce-allow", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "unmatched-default-is-enforced",
          "facts": {"TargetPath": "/bin/other"},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -51,13 +51,13 @@
       "cases": [
         {"name": "audit-deny-does-not-lift-foreign-default",
          "facts": {"TargetPath": "/bin/sh"},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "flag-shell", "Origin": "authored", "Action": "deny", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "flag-shell", "Origin": "authored", "Action": "deny", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "unmatched-default-is-enforced",
          "facts": {"TargetPath": "/bin/bash"},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "explicit-allow-unchanged",
          "facts": {"TargetPath": "/app/run"},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "allow-app", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "allow-app", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -70,7 +70,7 @@
       "cases": [
         {"name": "audit-allow-and-audit-deny-keep-foreign-default",
          "facts": {"TargetPath": "/bin/sh"},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "flag-shell", "Origin": "authored", "Action": "deny", "Mode": "audit"}, {"PolicyID": "c", "Revision": "r1", "Rule": "allow-shell", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "flag-shell", "Origin": "authored", "Action": "deny", "Mode": "audit"}, {"PolicyID": "c", "Revision": "r1", "Rule": "allow-shell", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -83,13 +83,13 @@
       "cases": [
         {"name": "audit-allow-does-not-lift-foreign-default",
          "facts": {"TargetPath": "/bin/tool"},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "allow-tool", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "allow-tool", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "enforced-allow-lifts-foreign-default",
          "facts": {"TargetPath": "/usr/bin/curl"},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "c", "Revision": "r1", "Rule": "allow-curl", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "c", "Revision": "r1", "Rule": "allow-curl", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "own-allow-unchanged",
          "facts": {"TargetPath": "/app/run"},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "allow-app", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "allow-app", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -101,7 +101,7 @@
       "cases": [
         {"name": "audit-allow-keeps-audit-default-as-would-deny",
          "facts": {"TargetPath": "/bin/tool"},
-         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "audit"}, {"PolicyID": "b", "Revision": "r1", "Rule": "allow-tool", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "audit"}, {"PolicyID": "b", "Revision": "r1", "Rule": "allow-tool", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -113,7 +113,7 @@
       "cases": [
         {"name": "foreign-known-grant-retained",
          "facts": {},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "b", "Revision": "r1", "Rule": "known-grant", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {"b": "helper"}, "AuditUnknown": {"a": true}, "UncertainRoles": {"a": true}, "RoleWrites": {"a": true, "b": true}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "b", "Revision": "r1", "Rule": "known-grant", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {"b": "helper"}, "AuditUnknown": {"a": true}, "UncertainRoles": {"a": true}, "RoleWrites": {"a": true, "b": true}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -125,7 +125,7 @@
       "cases": [
         {"name": "nonblocking-but-no-role-proposal",
          "facts": {},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "b", "Revision": "r1", "Rule": "known-grant", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {"a": true}, "UncertainRoles": {"b": true}, "RoleWrites": {"b": true}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "b", "Revision": "r1", "Rule": "known-grant", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {"a": true}, "UncertainRoles": {"b": true}, "RoleWrites": {"b": true}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": true}, "evaluationError": false}}
       ]
     },
     {
@@ -137,7 +137,7 @@
       "cases": [
         {"name": "partial-audit-mode-cannot-disable-block",
          "facts": {},
-         "want": {"decision": {"Action": "allow", "Mode": "audit", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "known-grant", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"a": true}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": true}}
+         "want": {"decision": {"Action": "allow", "Mode": "audit", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "known-grant", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"a": true}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": true}}
       ]
     },
     {
@@ -148,13 +148,13 @@
       "cases": [
         {"name": "unknown-allow",
          "facts": {},
-         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {"p": true}, "UncertainRoles": {"p": true}, "RoleWrites": {"p": true}, "SuppressRoles": true, "UncertainFallback": true}, "evaluationError": false}},
+         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {"p": true}, "UncertainRoles": {"p": true}, "RoleWrites": {"p": true}, "SuppressRoles": true, "UncertainFallback": true, "UncertainDeny": true}, "evaluationError": false}},
         {"name": "known-allow",
          "facts": {"TargetFromImage": true},
-         "want": {"decision": {"Action": "allow", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "image-allow", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {"p": "tool"}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"p": true}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "allow", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "image-allow", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {"p": "tool"}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"p": true}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "known-nonmatch",
          "facts": {"TargetFromImage": false},
-         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -165,7 +165,7 @@
       "cases": [
         {"name": "unknown-does-not-suppress-enforced-default",
          "facts": {},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {"p": true}, "UncertainRoles": {"p": true}, "RoleWrites": {"p": true}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {"p": true}, "UncertainRoles": {"p": true}, "RoleWrites": {"p": true}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -177,19 +177,19 @@
       "cases": [
         {"name": "authenticated-bootstrap",
          "facts": {"RoleBootstrap": true},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {"a": "tool", "b": "helper"}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"a": true, "b": true}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {"a": "tool", "b": "helper"}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"a": true, "b": true}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "retained-policy-local-roles",
          "facts": {"Roles": {"a": "agent", "b": "worker"}},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {"a": "tool", "b": "helper"}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"a": true, "b": true}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {"a": "tool", "b": "helper"}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"a": true, "b": true}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "crossed-roles-not-interchangeable",
          "facts": {"Roles": {"a": "worker", "b": "agent"}},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "foreign-role-is-not-root",
          "facts": {"Roles": {"foreign": "agent"}},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": true}},
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}, {"PolicyID": "b", "Revision": "r1", "Rule": "", "Origin": "", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": true}},
         {"name": "missing-neighbor-cancels-proposal",
          "facts": {"Roles": {"a": "agent"}},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"a": true}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": true}}
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "a", "Revision": "r1", "Rule": "transition", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"a": true}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": true}}
       ]
     },
     {
@@ -200,7 +200,7 @@
       "cases": [
         {"name": "no-arbitrary-winner",
          "facts": {},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "first", "Origin": "authored", "Action": "allow", "Mode": "enforce"}, {"PolicyID": "p", "Revision": "r1", "Rule": "second", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"p": true}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": true}}
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "first", "Origin": "authored", "Action": "allow", "Mode": "enforce"}, {"PolicyID": "p", "Revision": "r1", "Rule": "second", "Origin": "authored", "Action": "allow", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {"p": true}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": true}}
       ]
     },
     {
@@ -211,7 +211,7 @@
       "cases": [
         {"name": "nonblocking-without-role",
          "facts": {},
-         "want": {"decision": {"Action": "allow", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "first", "Origin": "authored", "Action": "allow", "Mode": "audit"}, {"PolicyID": "p", "Revision": "r1", "Rule": "second", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {"p": true}, "UncertainRoles": {"p": true}, "RoleWrites": {"p": true}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "allow", "Mode": "audit", "Block": false, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "first", "Origin": "authored", "Action": "allow", "Mode": "audit"}, {"PolicyID": "p", "Revision": "r1", "Rule": "second", "Origin": "authored", "Action": "allow", "Mode": "audit"}], "SetRoles": {}, "AuditUnknown": {"p": true}, "UncertainRoles": {"p": true}, "RoleWrites": {"p": true}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     },
     {
@@ -222,13 +222,13 @@
       "cases": [
         {"name": "initial-script-irrelevant-unknown-argv",
          "facts": {"TargetPath": "/work/script", "ArgvComplete": false},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "final-elf-matching-argv",
          "facts": {"TargetPath": "/usr/bin/interpreter", "Argv": ["/usr/bin/interpreter", "--restricted", "/work/script"], "ArgvComplete": true},
-         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "deny-interpreter-argument", "Origin": "authored", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false}, "evaluationError": false}},
+         "want": {"decision": {"Action": "deny", "Mode": "enforce", "Block": true, "Matches": [{"PolicyID": "p", "Revision": "r1", "Rule": "deny-interpreter-argument", "Origin": "authored", "Action": "deny", "Mode": "enforce"}], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": true, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}},
         {"name": "final-elf-nonmatching-argv",
          "facts": {"TargetPath": "/usr/bin/interpreter", "Argv": ["/usr/bin/interpreter", "--allowed", "/work/script"], "ArgvComplete": true},
-         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false}, "evaluationError": false}}
+         "want": {"decision": {"Action": "allow", "Mode": "enforce", "Block": false, "Matches": [], "SetRoles": {}, "AuditUnknown": {}, "UncertainRoles": {}, "RoleWrites": {}, "SuppressRoles": false, "UncertainFallback": false, "UncertainDeny": false}, "evaluationError": false}}
       ]
     }
   ]

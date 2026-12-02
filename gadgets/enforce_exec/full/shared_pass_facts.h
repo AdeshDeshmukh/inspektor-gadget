@@ -46,6 +46,10 @@
  *                           TASK), 0 not, -1 unknown
  *   SE_PF_INIT(task, anchor) 1 the binding's init (container root process)
  *   SE_PF_UTF8(bytes, n)    1 the n bytes are valid UTF-8, 0 not
+ * and may define (default: nothing):
+ *   SE_PF_ROOT_MISS(anchor) count one SE_PF_ROOT_MISMATCH against the
+ *                           anchor's binding (anchor->slot), known anchors
+ *                           only
  * and provides the kfuncs bpf_path_d_path, bpf_get_task_exe_file,
  * bpf_put_file, bpf_task_acquire, bpf_task_release, bpf_rcu_read_lock,
  * bpf_rcu_read_unlock and bpf_get_current_task_btf. */
@@ -56,10 +60,12 @@
 #define ENFORCE_EXEC_SHARED_PASS_FACTS_TYPES_H
 /* The binding's root anchor, recorded at Bind from the adopted init (H1):
  * its fs root (mount id, inode, device) and mount namespace, and the init's
- * identity (tgid, start ticks). known 0: no anchor (every path UNKNOWN). */
+ * identity (tgid, start ticks); slot is the binding's route slot (the
+ * per-binding SE_PF_ROOT_MISS count). known 0: no anchor (every path
+ * UNKNOWN). */
 struct se_pf_anchor {
 	__u64 root_ino, init_start;
-	__u32 root_mnt_id, root_dev, mntns, init_tgid, known, reserved;
+	__u32 root_mnt_id, root_dev, mntns, init_tgid, known, slot;
 };
 
 /* One byte of a UTF-8 validation (RFC 3629: no overlong form, no surrogate,
@@ -107,6 +113,9 @@ static __always_inline int se_pf_utf8_step(__u32 *state, __u8 c)
 	!defined(SE_PF_UNLINKED) || !defined(SE_PF_MEMBER) ||              \
 	!defined(SE_PF_INIT) || !defined(SE_PF_UTF8) || !defined(SE_PF_FS_SEQ)
 #error "pass facts need SE_PF_STAT, SE_PF_FS, SE_PF_STDIN, SE_PF_REACHABLE, SE_PF_ROOTED, SE_PF_UNLINKED, SE_PF_MEMBER, SE_PF_INIT, SE_PF_UTF8 and SE_PF_FS_SEQ"
+#endif
+#ifndef SE_PF_ROOT_MISS
+#define SE_PF_ROOT_MISS(anchor) ((void)(anchor))
 #endif
 
 /* Cells of opaque_real_fact_stats (fullruntime/shared_fact_stats.go). */
@@ -297,8 +306,10 @@ se_pass_facts_collect(struct linux_binprm *bprm, struct fe_facts *facts,
 	 * every path fact is UNKNOWN (also on a mere chdir: fail-closed). */
 	__u32 fs_seq = SE_PF_FS_SEQ();
 	int rooted = !(fs_seq & 1) && SE_PF_ROOTED(anchor) == 1;
-	if (!rooted)
+	if (!rooted) {
 		SE_PF_STAT(SE_PF_ROOT_MISMATCH);
+		SE_PF_ROOT_MISS(anchor);
+	}
 	struct file *target = bprm->file;
 	if (target) {
 		const struct se_pf_cells cells = {
@@ -349,6 +360,7 @@ se_pass_facts_collect(struct linux_binprm *bprm, struct fe_facts *facts,
 		facts->ancestor_count = 0;
 		facts->ancestors_complete = 0;
 		SE_PF_STAT(SE_PF_ROOT_MISMATCH);
+		SE_PF_ROOT_MISS(anchor);
 	}
 	return 0;
 }

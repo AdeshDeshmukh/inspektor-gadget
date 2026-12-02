@@ -221,8 +221,16 @@ struct opaque_real_adopt_state {
 		finishes, gone, recorded;
 	__u64 generation, cgroup, scope, last_cgroup, init_start_ticks,
 		init_mntns, init_role;
+	/* The finish's root refusal (real_owner_task_ns_root): 0 none, 1 the
+	 * init's fs root is not its mount namespace's root, 2 unprovable
+	 * (unreadable, or a mount stack deeper than REAL_OWNER_ROOT_STACK).
+	 * Reset by every finish run, publish and recycle. userns: the finish's
+	 * user namespace refusal (real_owner_task_host_userns), 0 none, 1 the
+	 * init is not in the initial user namespace, 2 unprovable (unreadable);
+	 * reset with unrooted. */
+	__u32 unrooted, userns;
 };
-_Static_assert(sizeof(struct opaque_real_adopt_state) == 120,
+_Static_assert(sizeof(struct opaque_real_adopt_state) == 128,
 	       "product adoption state wire");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
@@ -739,6 +747,8 @@ real_owner_publish_first(const struct opaque_real_route_publish_request *r)
 	state->finishes = 0;
 	state->gone = 0;
 	state->recorded = 0;
+	state->unrooted = 0;
+	state->userns = 0;
 	bpf_spin_unlock(&state->lock);
 	return OPAQUE_REAL_CMD_OK;
 undo:
@@ -1144,6 +1154,8 @@ static __attribute__((noinline)) int real_owner_recycle_clean(__u32 slot)
 	state->finishes = 0;
 	state->gone = 0;
 	state->recorded = 0;
+	state->unrooted = 0;
+	state->userns = 0;
 	bpf_spin_unlock(&state->lock);
 	return 0;
 }
@@ -1552,6 +1564,125 @@ int opaque_real_adopt_task(struct opaque_real_adopt_request *r)
 	return code;
 }
 
+/* The finish's root rule: 0 the task's fs root is the root of its mount
+ * namespace, and *anchor holds it (root_ino, root_mnt_id, root_dev, mntns:
+ * the fields real_owner_task_root reads, at the same widths, so the exec
+ * side's real_owner_rooted compares like with like); 1 it is not; -1
+ * unprovable (any read failed, or the walk below did not end).
+ *
+ * "The namespace root" is what a fresh task of the namespace gets as "/"
+ * (setns(2) resolves it from mnt_ns->root with LOOKUP_DOWN):
+ *   - the root dentry is its mount's root (fs->root.dentry ==
+ *     fs->root.mnt->mnt_root): no chroot into a subdirectory; and
+ *   - that mount is in the stack of mounts on the namespace's absolute
+ *     root: each mount on the walk is mounted on its parent's root dentry
+ *     (mnt_mountpoint == parent's mnt.mnt_root), up to mnt_ns->root itself.
+ *     mnt_ns->root is the namespace's absolute root (the rootfs copy, never
+ *     a container's root after pivot_root, which attaches the new root on
+ *     top of it), so the walk is one or two hops, one per stacked mount.
+ *     A chroot into another mount (an emptyDir, a bind mount) is refused:
+ *     that mount sits on a directory of its parent, not on its root.
+ * The fs_struct and mnt_namespace pointers are read once and every field
+ * from them, under RCU (mounts and dentries are RCU-freed): a concurrent
+ * chroot can mix an old mount with a new dentry, which fails the first
+ * rule unless the pair read is itself the namespace root, and the anchor
+ * is that pair. Accepted (not checked): a root lower in the same stack
+ * (a mount shadowed by another mount on "/"), which needs CAP_SYS_ADMIN
+ * to build or a descriptor of the shadowed mount to enter. */
+#define REAL_OWNER_ROOT_STACK 8
+static __always_inline int
+real_owner_task_ns_root(struct task_struct *task, struct se_binding_root *anchor)
+{
+	struct fs_struct *fs = 0;
+	struct mnt_namespace *ns = 0;
+	struct vfsmount *vfs = 0;
+	struct dentry *dentry = 0, *mnt_root = 0;
+	struct mount *ns_root = 0;
+	int result = -1;
+	/* Each scalar destination has its field's exact width (mnt_id int,
+	 * i_ino unsigned long, s_dev dev_t, ns.inum unsigned int). */
+	__u32 id = 0, s_dev = 0, inum = 0;
+	__u64 i_ino = 0;
+	bpf_rcu_read_lock();
+	if (BPF_CORE_READ_INTO(&fs, task, fs) || !fs ||
+	    BPF_CORE_READ_INTO(&ns, task, nsproxy, mnt_ns) || !ns ||
+	    BPF_CORE_READ_INTO(&vfs, fs, root.mnt) ||
+	    BPF_CORE_READ_INTO(&dentry, fs, root.dentry) ||
+	    !vfs || !dentry || BPF_CORE_READ_INTO(&mnt_root, vfs, mnt_root) ||
+	    BPF_CORE_READ_INTO(&ns_root, ns, root) || !ns_root ||
+	    BPF_CORE_READ_INTO(&inum, ns, ns.inum) || !inum)
+		goto out;
+	struct mount *mnt =
+		(void *)vfs - bpf_core_field_offset(struct mount, mnt);
+	if (BPF_CORE_READ_INTO(&id, mnt, mnt_id) ||
+	    BPF_CORE_READ_INTO(&i_ino, dentry, d_inode, i_ino) ||
+	    BPF_CORE_READ_INTO(&s_dev, dentry, d_sb, s_dev) || !i_ino)
+		goto out;
+	if (dentry != mnt_root) {
+		result = 1;
+		goto out;
+	}
+	struct mount *m = mnt;
+#pragma unroll
+	for (int i = 0; i < REAL_OWNER_ROOT_STACK; i++) {
+		struct mount *parent = 0;
+		struct dentry *mountpoint = 0, *parent_root = 0;
+		if (m == ns_root) {
+			result = 0;
+			goto out;
+		}
+		if (BPF_CORE_READ_INTO(&parent, m, mnt_parent) ||
+		    BPF_CORE_READ_INTO(&mountpoint, m, mnt_mountpoint) ||
+		    !parent || !mountpoint)
+			goto out;
+		/* An absolute root that is not this namespace's (a detached
+		 * mount, another namespace), or a mount on a directory. */
+		if (parent == m) {
+			result = 1;
+			goto out;
+		}
+		if (BPF_CORE_READ_INTO(&parent_root, parent, mnt.mnt_root) ||
+		    !parent_root)
+			goto out;
+		if (mountpoint != parent_root) {
+			result = 1;
+			goto out;
+		}
+		m = parent;
+	}
+out:
+	bpf_rcu_read_unlock();
+	if (!result) {
+		anchor->root_ino = i_ino;
+		anchor->root_mnt_id = id;
+		anchor->root_dev = s_dev;
+		anchor->mntns = inum;
+	}
+	return result;
+}
+
+/* PROC_USER_INIT_INO (include/linux/proc_ns.h): the fixed, reserved
+ * ns.inum of init_user_ns; no other user namespace is given it. */
+#define REAL_OWNER_INIT_USER_NS_INUM 0xEFFFFFFDU
+/* The finish's user namespace rule: 0 the task's real credentials are in
+ * the initial user namespace, 1 they are not, -1 unreadable (refused). One
+ * read of real_cred, then its user_ns, under RCU (credentials are
+ * RCU-freed). */
+static __always_inline int real_owner_task_host_userns(struct task_struct *task)
+{
+	struct cred *cred = 0;
+	struct user_namespace *user_ns = 0;
+	__u32 inum = 0;
+	int result = -1;
+	bpf_rcu_read_lock();
+	if (!BPF_CORE_READ_INTO(&cred, task, real_cred) && cred &&
+	    !BPF_CORE_READ_INTO(&user_ns, cred, user_ns) && user_ns &&
+	    !BPF_CORE_READ_INTO(&inum, user_ns, ns.inum) && inum)
+		result = inum == REAL_OWNER_INIT_USER_NS_INUM ? 0 : 1;
+	bpf_rcu_read_unlock();
+	return result;
+}
+
 SEC("syscall.s")
 int opaque_real_adopt_finish(struct opaque_real_adopt_request *r)
 {
@@ -1575,6 +1706,8 @@ int opaque_real_adopt_finish(struct opaque_real_adopt_request *r)
 	state->iterated = 0;
 	state->bad = 0;
 	state->exiting = 0;
+	state->unrooted = 0;
+	state->userns = 0;
 	struct cgroup *group = bpf_cgroup_from_id(cgroup);
 	if (!group) {
 		real_owner_adopt_fail(state);
@@ -1616,21 +1749,35 @@ int opaque_real_adopt_finish(struct opaque_real_adopt_request *r)
 		return OPAQUE_REAL_CMD_REFUSED;
 	}
 	/* H1: the binding's root anchor, read from the init leader (looked
-	 * up outside the iteration: one task, no per-iteration state). */
+	 * up outside the iteration: one task, no per-iteration state). It is
+	 * recorded only if it is the init's mount namespace root
+	 * (real_owner_task_ns_root): an init that chrooted before this point
+	 * (its root is then a directory it chose) is refused, never anchored
+	 * there. */
 	struct se_binding_root anchor = { .init_tgid = state->init_tgid,
 					  .init_start =
 						  state->init_start_ticks };
 	struct task_struct *init = bpf_task_from_pid(state->init_tgid);
 	__u32 leader = 0;
-	int rooted = init && !real_owner_adopt_identity(init, state, &leader) &&
-		     leader &&
-		     !real_owner_task_root(init, &anchor.root_ino,
-					   &anchor.root_mnt_id,
-					   &anchor.root_dev, &anchor.mntns) &&
+	int identity = init &&
+		       !real_owner_adopt_identity(init, state, &leader) &&
+		       leader;
+	int nsroot = identity ? real_owner_task_ns_root(init, &anchor) : -1;
+	/* The init must also be in the initial user namespace: an init that
+	 * entered a user namespace of its own (unshare(CLONE_NEWUSER), which
+	 * changes neither its mount namespace nor its root) is refused, so no
+	 * binding is committed for a task the host's lease cannot attest
+	 * later. This refuses hostUsers: false pods at this level. */
+	int hostns = identity && !nsroot ? real_owner_task_host_userns(init) : 0;
+	int rooted = identity && !nsroot && !hostns &&
 		     anchor.mntns == state->init_mntns;
 	if (init)
 		bpf_task_release(init);
 	if (!rooted) {
+		if (identity && nsroot)
+			state->unrooted = nsroot > 0 ? 1 : 2;
+		else if (identity && hostns)
+			state->userns = hostns > 0 ? 1 : 2;
 		real_owner_adopt_fail(state);
 		return OPAQUE_REAL_CMD_REFUSED;
 	}
@@ -1651,6 +1798,7 @@ int opaque_real_adopt_finish(struct opaque_real_adopt_request *r)
 	root->mntns = anchor.mntns;
 	root->root_mnt_id = anchor.root_mnt_id;
 	root->root_dev = anchor.root_dev;
+	root->root_mismatches = 0;
 	asm volatile("" ::: "memory");
 	root->scope = state->scope;
 	bpf_spin_lock(&state->lock);
