@@ -523,8 +523,9 @@ allow and deny by path keep working.
 - Out-of-tree or unsigned module taints are allowed: only the livepatch bit
   is gated.
 - **Unproven:** SELinux enforcing; lockdown modes other than none; other BPF
-  users beyond the synthetic coexistence tests. arm64 (AWS Graviton, AL2023
-  6.12/6.18): pins present; Graviton product-load pending.
+  users beyond the synthetic coexistence tests; arm64 beyond the kernels its
+  product-load ran on (AWS Graviton, AL2023 6.12 and 6.18, GREEN); an EKS
+  Graviton node group (pending).
 - Argv predicates are refused (D1). The AT_EXECVE_CHECK and RETIRING residuals
   (D3/D4) and the migration-out residual (`MigrationOutUnenforced`) apply.
 

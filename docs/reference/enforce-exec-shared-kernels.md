@@ -15,8 +15,8 @@ refuses any other kernel at agent start with a reported reason
 Admission checks (`fullruntime.SharedProductKernel`, exported for other
 sections as `AdmitKernel`):
 
-- architecture amd64 or arm64 (arm64: pins present, Graviton product-load
-  pending), with the product object of that architecture;
+- architecture amd64 or arm64 (arm64: product-load GREEN on AWS Graviton,
+  AL2023 6.12 and 6.18), with the product object of that architecture;
 - a readable identity: the vmlinux BTF sha256 (lowercase hex), a non-empty
   release and a lowercase-hex GNU build-id from `/sys/kernel/notes`. The
   identity is reported for status and logs; it is never matched against a
