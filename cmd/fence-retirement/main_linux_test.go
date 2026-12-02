@@ -23,7 +23,7 @@ func TestCommandRejectsAllArgumentsBeforeOperation(t *testing.T) {
 }
 
 func TestCommandCancellationDoesNotAttest(t *testing.T) {
-	// An unsupported architecture also refuses here. On amd64 this exercises
+	// An unsupported architecture also refuses here. On amd64 and arm64 this exercises
 	// cancellation before the real graph and API path may be opened.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

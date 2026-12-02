@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux && (amd64 || arm64)
 
 // Copyright 2026 The Inspektor Gadget authors
 // SPDX-License-Identifier: Apache-2.0
@@ -41,7 +41,7 @@ func TestEnrolledV3ProfilesRemainDisjoint(t *testing.T) {
 func TestEnrolledV3UsesEmbeddedV3ObjectAndRejectsV1Geometry(t *testing.T) {
 	object, err := Object()
 	if err != nil {
-		t.Fatalf("qualified amd64 object missing: %v", err)
+		t.Fatalf("qualified embedded object missing: %v", err)
 	}
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(object))
 	if err != nil {

@@ -523,8 +523,10 @@ not earn a normal or outage verdict count.
 
 ## Build and qualification
 
-The AMD64 object is in `bpf/fence_amd64.elf`. Regenerate with
-`go generate .` in this directory using the repository-pinned gadget-builder
+The objects are `bpf/fence_amd64.elf` and `bpf/fence_arm64.elf`; each
+`GOARCH` embeds its own. Regenerate one with
+`FENCE_ARCH=<amd64|arm64> bash bpf/build.sh bpf/fence_<arch>.elf` (or
+`go generate .` for the host's architecture) using the repository-pinned gadget-builder
 image from `Makefile` (`clang`, libbpf headers and `llvm-strip`; see
 `bpf/build.sh`). Build qualification payloads with that same toolchain and
 verify the baseline fence object matches the embedded object byte for byte
@@ -532,7 +534,17 @@ before running the oracle. `CLANG` and `LLVM_STRIP` overrides remain available,
 but changing the toolchain requires regenerating and qualifying the resulting
 exact object; a previous object's qualification does not transfer.
 The build is separate from, and does not rotate, the product object's pins.
-Non-AMD64 embedded use is currently refused.
+Any other architecture is refused (`ErrUnsupportedNode`). On arm64 the fourth
+`prctl` argument is read from the C ABI register (`x3`); x86-64 reads `r10`.
+Unlike an x86 ia32 entry (which zeroes `r10`), an AArch32 compat task could
+reach the arm64 register path with syscall 167, but registration still needs
+the current nonce, and Graviton CPUs have no AArch32 EL0. The arm64 object is
+qualified on AL2023 6.12 and 6.18 (BPF LSM trampolines need 6.0 or newer).
+CI rebuilds both objects in the pinned builder and requires them to match the
+committed bytes. `qualification/build.sh` honors `FENCE_ARCH` and cross-compiles
+the static probe for a foreign-architecture guest. Give the oracle guest more
+than one vCPU: on a single vCPU the probes cannot run during a mixed-mode
+transition, so the baseline fails `mixed-mode` transition coverage.
 
 The enrolled-graph and retirement code (`internal/fenceretire`, the
 `enrolled_*`, `node_provision_*` and `selector_*` files and the `cmd/fence-*`
