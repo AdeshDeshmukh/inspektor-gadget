@@ -181,7 +181,9 @@ FE_INLINE int fe_stage_finish(void *blob_context, struct fe_scratch *s,
 		}
 	}
 	if (fe_foreign_default_deny(blob_context, cursor->policies,
-				    cursor->matched, &cursor->deny_mode) < 0) {
+				    cursor->matched, cursor->allow_mode,
+				    &s->decision.deny,
+				    &cursor->deny_mode) < 0) {
 		s->decision.error = FE_INVALID;
 		return -1;
 	}
