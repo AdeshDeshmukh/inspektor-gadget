@@ -5,7 +5,8 @@
 
 /* Restricted post-exec stdin classification, not a general fget replacement.
  * The sole current files owner may borrow its descriptor as __fget_light does.
- * On x86 an aligned READ_ONCE plus compiler barrier implements acquire ordering.
+ * On x86 an aligned READ_ONCE plus compiler barrier implements acquire ordering;
+ * on arm64 the product object fences (FULL_STDIN_FENCE below).
  * Every operation after proving ownership is nonsleeping. Shared tables, failed
  * reads and unvalidated architectures return UNKNOWN (-1), never false.
  *
@@ -13,9 +14,19 @@
  * satisfy S_IFIFO. This needs the documented kernel/LSM matrix and live proof;
  * it does not promise safe arbitrary shared-CLONE_FILES inspection.
  */
+/* The acquire after the owner count and the barrier before its re-read:
+ * a compiler barrier on x86 (TSO); on arm64 the product object's fully
+ * ordered fence (se_order.h SE_SMP_MB, pairing with put_files_struct's
+ * fully ordered decrement, as __fget_light's acquire does). An arm64 build
+ * without that fence keeps the fact UNKNOWN. A failed fence is UNKNOWN. */
+#if defined(__TARGET_ARCH_x86)
+#define FULL_STDIN_FENCE() ({ asm volatile("" ::: "memory"); 0; })
+#elif defined(__TARGET_ARCH_arm64) && defined(SE_SMP_MB)
+#define FULL_STDIN_FENCE() SE_SMP_MB()
+#endif
 static __always_inline int full_stdin_pipe(struct task_struct *task)
 {
-#ifndef __TARGET_ARCH_x86
+#ifndef FULL_STDIN_FENCE
 	return -1;
 #else
 	struct files_struct *files = 0;
@@ -24,7 +35,8 @@ static __always_inline int full_stdin_pipe(struct task_struct *task)
 	int owners = 0;
 	if (BPF_CORE_READ_INTO(&owners, files, count.counter) || owners != 1)
 		return -1;
-	asm volatile("" ::: "memory");
+	if (FULL_STDIN_FENCE())
+		return -1;
 
 	struct fdtable *table = 0;
 	unsigned int max_fds = 0;
@@ -55,7 +67,8 @@ static __always_inline int full_stdin_pipe(struct task_struct *task)
 				 0x1000U; /* S_IFMT / S_IFIFO */
 		}
 	}
-	asm volatile("" ::: "memory");
+	if (FULL_STDIN_FENCE())
+		return -1;
 	if (BPF_CORE_READ_INTO(&owners, files, count.counter) || owners != 1)
 		return -1;
 	return result;

@@ -6,6 +6,7 @@ package fullruntime
 import (
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -64,13 +65,13 @@ func kernelCheckFailed(check string, err error) *KernelCheckError {
 
 // AdmitKernel runs the checks of the product kernel gate (SharedProductKernel)
 // on the running kernel, for the other BPF LSM sections of an agent: the
-// architecture is amd64, the vmlinux BTF sha256 is readable lowercase hex,
-// the release is non-empty, the GNU build-id is lowercase hex, bpf is in the
-// active LSM list, ftrace is enabled and the kernel is not livepatched. Every
-// kernel is admitted the same way, on these checks; no build list is
-// consulted. It returns the running kernel's identity. Every failure, a read
-// failure included, is a bare *KernelCheckError: the caller must then not
-// enforce.
+// architecture is a product architecture (amd64 or arm64), the vmlinux BTF
+// sha256 is readable lowercase hex, the release is non-empty, the GNU
+// build-id is lowercase hex, bpf is in the active LSM list, ftrace is
+// enabled and the kernel is not livepatched. Every kernel is admitted the
+// same way, on these checks; no build list is consulted. It returns the
+// running kernel's identity. Every failure, a read failure included, is a
+// bare *KernelCheckError: the caller must then not enforce.
 func AdmitKernel() (KernelIdentity, error) {
 	return admitKernelIdentity(sharedProductKernelProbes)
 }
@@ -79,8 +80,9 @@ func AdmitKernel() (KernelIdentity, error) {
 // architecture, BTF digest, release, build-id (an identity failure is
 // reported as such), then bpf LSM, ftrace and livepatch.
 func admitKernelIdentity(p sharedProductKernelProbe) (KernelIdentity, error) {
-	if arch := p.arch(); arch != sharedProductImageArch {
-		return KernelIdentity{}, kernelCheckFailed(KernelCheckArch, fmt.Errorf("the shared exec engine requires %s, running on %s", sharedProductImageArch, arch))
+	arch := p.arch()
+	if !slices.Contains(sharedProductArches, arch) {
+		return KernelIdentity{}, kernelCheckFailed(KernelCheckArch, fmt.Errorf("the shared exec engine requires one of %s, running on %s", strings.Join(sharedProductArches, ", "), arch))
 	}
 	digest, err := p.btfDigest()
 	if err != nil {
@@ -113,7 +115,7 @@ func admitKernelIdentity(p sharedProductKernelProbe) (KernelIdentity, error) {
 	if err := checkSharedProductKernelRuntime(p); err != nil {
 		return KernelIdentity{}, err
 	}
-	return KernelIdentity{Arch: sharedProductImageArch, Release: release, BTF: digest, BuildID: buildID}, nil
+	return KernelIdentity{Arch: arch, Release: release, BTF: digest, BuildID: buildID}, nil
 }
 
 // CheckKernelRuntime re-reads the two kernel controls that can change while

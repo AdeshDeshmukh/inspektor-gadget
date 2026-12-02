@@ -27,24 +27,39 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/utils/host"
 )
 
+// sharedProductArches are the architectures of the product objects and
+// images, in pin order. The product kernel gate admits a kernel only when the
+// running architecture is one of them.
+var sharedProductArches = []string{"amd64", "arm64"}
+
 // sharedProductObjects is the sha256 set of the product objects of THIS
-// release, by profile. D3: one CO-RE object per profile for every kernel
-// (they were one set per kernel build: the per-kernel objects differed only
-// in unrelocated CO-RE placeholders and in the BTF/DWARF copied from each
-// kernel's vmlinux.h). The values are those of bpf/build-product.sh with the
-// pinned toolchain at the neutral paths; testdata/shared_product_objects.tsv
-// mirrors them.
-var sharedProductObjects = map[string]string{
-	"g19pkg64":  "dfc60d77982143be6f43642eb865abdee9dc6b4e0dd24e7cf17a22f4524389f5",
-	"g19pkg128": "ee6a2224a89f9bee08b2ec86182ef181662b80be0f3de02017a71c3524d787e3",
-	"g19pkg256": "cdcdb7e1816fbd50e180078aa9bccd8a4e9ba5c119440aff9f3ae33800c4091d",
-	"g19pkg512": "0b13750f7aae72d374a59383a77812619bc7f2bdcdf95f1de137508aa6d5a83c",
+// release, by architecture and profile. D3: one CO-RE object per profile and
+// architecture for every kernel of that architecture (they were one set per
+// kernel build: the per-kernel objects differed only in unrelocated CO-RE
+// placeholders and in the BTF/DWARF copied from each kernel's vmlinux.h).
+// The values are those of bpf/build-product.sh (ENFORCE_EXEC_PRODUCT_ARCH)
+// with the pinned toolchain at the neutral paths;
+// testdata/shared_product_objects.tsv mirrors them.
+var sharedProductObjects = map[string]map[string]string{
+	"amd64": {
+		"g19pkg64":  "4d60f45bba8561fad465d9d163d9c0c539fbb6e90bd57d7135d851f6e55699b4",
+		"g19pkg128": "327e35223f3bcac48810cddc8495b88e0cee10397682875b33b20aecaf14a443",
+		"g19pkg256": "232cf0cbc63c2cd47e42c0ea969b0cc944f6bf66514fcdeee016494edfe3a15c",
+		"g19pkg512": "6da191857d4c3bb15f12041847cc8798aa16a963511556836d644258d425e752",
+	},
+	"arm64": {
+		"g19pkg64":  "e74a20adc9f11f898a10b448bce1f935a0a201b7d694f78b7e32984bd973b63b",
+		"g19pkg128": "9a21f2946e7dc6e6730ec43d4d3d8cb385423d8820cee5887c6a1d58e0fa433a",
+		"g19pkg256": "673e043b918718533e99e6f4fb40563c29fdf8188594d9443b984ac7d2b1ac65",
+		"g19pkg512": "d898a70aad1518d10e3bb2180c87207e92cd96444da86cba7464f975e92cb326",
+	},
 }
 
 // sharedProductObject reports whether digest is a product object of this
-// release.
+// release for the running architecture (sharedProductKernelProbes.arch): an
+// object of another architecture is never admitted.
 func sharedProductObject(digest string) bool {
-	for _, want := range sharedProductObjects {
+	for _, want := range sharedProductObjects[sharedProductKernelProbes.arch()] {
 		if digest != "" && digest == want {
 			return true
 		}
@@ -255,9 +270,10 @@ var sharedProductKernelProbes = sharedProductKernelProbe{
 var sharedProductKernelCheck = verifySharedProductKernel
 
 // verifySharedProductKernel is the product kernel gate (admitKernelIdentity,
-// the check exported as AdmitKernel): amd64, a readable lowercase-hex vmlinux
-// BTF sha256, a non-empty release, a lowercase-hex GNU build-id, bpf LSM
-// active, ftrace enabled and no livepatch. Every kernel is admitted the same
+// the check exported as AdmitKernel): a product architecture (amd64 or
+// arm64, sharedProductArches), a readable lowercase-hex vmlinux BTF sha256, a
+// non-empty release, a lowercase-hex GNU build-id, bpf LSM active, ftrace
+// enabled and no livepatch. Every kernel is admitted the same
 // way, on these checks; no build list is consulted. It returns the running
 // kernel's identity. Every refusal wraps both the *KernelCheckError and
 // ErrSharedNativeUnavailable.
@@ -270,8 +286,8 @@ func verifySharedProductKernel() (KernelIdentity, error) {
 }
 
 // SharedProductKernel is the product kernel gate on the running kernel
-// (amd64, a readable BTF digest, release and build-id, bpf LSM active,
-// ftrace enabled, no livepatch) and returns its identity for status
+// (amd64 or arm64, a readable BTF digest, release and build-id, bpf LSM
+// active, ftrace enabled, no livepatch) and returns its identity for status
 // reporting. StartNode's product path and the product image admission run
 // the same gate. A refusal wraps both a *KernelCheckError (errors.As) and
 // ErrSharedNativeUnavailable.

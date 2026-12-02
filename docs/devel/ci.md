@@ -346,13 +346,15 @@ Without these secrets, the release job will not be run.
 
 The job `test-enforce-exec-product-objects` needs no secrets and pushes
 nothing. In the pinned Debian trixie container, with the pinned toolchain,
-it rebuilds the four shared product objects (stage 1: one CO-RE object per
-profile for every kernel;
-`gadgets/enforce_exec/fullruntime/bpf/build-product.sh --check`) at the
+it rebuilds the four shared product objects of each architecture, amd64 and
+arm64 (stage 1: one CO-RE object per profile and architecture for every
+kernel; `ENFORCE_EXEC_PRODUCT_ARCH=<arch>
+gadgets/enforce_exec/fullruntime/bpf/build-product.sh --check`) at the
 neutral paths `/src/inspektor-gadget` and `/src/btf`, and compares each
 sha256 with `fullruntime/testdata/shared_product_objects.tsv`. It then
-packages each object into the product gadget image of its profile
-(`go run ./gadgets/enforce_exec/fullruntime/cmd/productimages`) and
+packages the two objects of each profile into the product gadget image of
+that profile, an index over the `linux/amd64` and `linux/arm64` manifests
+(`go run ./gadgets/enforce_exec/fullruntime/cmd/productimages`), and
 compares the manifest and index digests with
 `fullruntime/testdata/shared_product_images.tsv`
 (`fullruntime.SharedProductImagePins()`). The OCI layout and
@@ -363,7 +365,7 @@ per image with the built and pinned digests) are uploaded as the artifact
 A change to the BPF sources, the image metadata (`candidate/gadget.yaml`,
 the packaged attach declaration, the verdict emitter switch, the geometry
 annotations) or the packager fails this job until both pin tables are
-updated. New pins need a new manual product-load run
+updated (`make enforce-exec-product-pins` rotates them). New pins need a new manual product-load run
 (`gadgets/enforce_exec/test/product-load`; the job only builds). Run the same steps locally with `make enforce-exec-product-images`
 (needs docker and Go).
 

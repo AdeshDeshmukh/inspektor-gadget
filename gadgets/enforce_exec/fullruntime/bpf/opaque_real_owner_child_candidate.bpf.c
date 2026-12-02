@@ -7,6 +7,7 @@
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
+#include "se_order.h"
 #define ENFORCE_EXEC_ABI3_DEVELOPMENT 1
 #ifdef ENFORCE_EXEC_POOL_OPAQUE_SOURCE_CAPSULE_CANDIDATE
 #ifndef ENFORCE_EXEC_POOL_OPAQUE_REAL_POLICY_VERDICT_CANDIDATE
@@ -6143,7 +6144,11 @@ static __always_inline __u64 real_owner_mount_event(struct task_struct *task)
 	__u64 event = 0;
 	if (!bpf_core_field_exists(struct mnt_namespace, event))
 		return 0;
-	if (BPF_CORE_READ_INTO(&event, task, nsproxy, mnt_ns, event))
+	/* arm64: the walk's reads stay inside the two event reads (a fence
+	 * before and after each); a failed fence is UNKNOWN. */
+	if (SE_SMP_MB() ||
+	    BPF_CORE_READ_INTO(&event, task, nsproxy, mnt_ns, event) ||
+	    SE_SMP_MB())
 		return 0;
 	return event + 1;
 }
@@ -6299,6 +6304,11 @@ static __always_inline __u32 real_owner_fs_seq(void)
 	struct task_struct *task = bpf_get_current_task_btf();
 	void *fs = 0;
 	unsigned int seq = 1;
+	/* arm64: the path reads before a closing read stay before it, and the
+	 * ones after an opening read stay after it (x86 orders loads itself).
+	 * A failed fence is an odd count: every path fact UNKNOWN. */
+	if (SE_SMP_MB())
+		return 1;
 	if (BPF_CORE_READ_INTO(&fs, task, fs) || !fs)
 		return 1;
 	if (bpf_core_field_exists(((struct fs_struct___se_pf_seqlock *)0)
@@ -6317,7 +6327,8 @@ static __always_inline __u32 real_owner_fs_seq(void)
 	} else {
 		return 1;
 	}
-	asm volatile("" ::: "memory");
+	if (SE_SMP_MB())
+		return 1;
 	return seq;
 }
 #define SE_PF_FS_SEQ() real_owner_fs_seq()
@@ -6532,21 +6543,28 @@ real_owner_prepare_image(struct se_ol_payload_handle *owner,
 	    snapshot->generation != receipt->generation ||
 	    (phase != SE_SNAPSHOT_ACTIVE && phase != SE_SNAPSHOT_RETIRING))
 		return;
+	/* The claim keeps the record ACTIVE or RETIRING; re-checked after
+	 * the copy anyway (a record that moved on is no identity). The
+	 * fences order the copy between the two checks on weakly ordered
+	 * CPUs (se_order.h); a failed fence leaves image->known 0. */
+	if (SE_SMP_MB())
+		return;
 	image->handle = snapshot->metadata.image_handle;
 	image->dev = snapshot->metadata.image_dev;
-	/* The claim keeps the record ACTIVE or RETIRING; re-checked after
-	 * the copy anyway (a record that moved on is no identity). */
-	asm volatile("" ::: "memory");
+	if (SE_SMP_MB())
+		return;
 	phase = snapshot->phase;
 	image->known =
 		snapshot->serial == auth.serial &&
 		(phase == SE_SNAPSHOT_ACTIVE || phase == SE_SNAPSHOT_RETIRING);
 	/* H1: the binding's root anchor, only when recorded for this exact
 	 * binding scope (re-checked after the copy: a recycle in between
-	 * leaves it unknown). */
+	 * leaves it unknown). The fences pair with the publisher's (scope
+	 * read, fields, scope re-read); a failed fence leaves it unknown. */
 	const struct se_binding_root *root =
 		bpf_map_lookup_elem(&se_binding_roots, &auth.slot);
-	if (!root || !root->scope || root->scope != receipt->scope)
+	if (!root || !root->scope || root->scope != receipt->scope ||
+	    SE_SMP_MB())
 		return;
 	*anchor = (struct se_pf_anchor){
 		.root_ino = root->root_ino,
@@ -6557,7 +6575,8 @@ real_owner_prepare_image(struct se_ol_payload_handle *owner,
 		.init_tgid = root->init_tgid,
 		.slot = auth.slot,
 	};
-	asm volatile("" ::: "memory");
+	if (SE_SMP_MB())
+		return;
 	anchor->known = root->scope == receipt->scope && anchor->root_ino &&
 			anchor->mntns;
 }
@@ -7459,20 +7478,38 @@ static __always_inline void real_owner_capsule_stat(__u32 index)
  * identifies its exec (a task runs one exec at a time and this exit follows
  * it), so only OPEN or FROZEN capsules of this task are retired; the entry
  * marker is cleared either way. */
-/* S1 F-PERF: the exec syscalls whose exit closes an exec frame (orig_ax as
- * the syscall-exit tracepoint sees it): x86_64 execve/execveat, the ia32
- * compat execve/execveat, and the x32 execve/execveat (with the x32 bit). A
- * number shared with an unrelated 64-bit syscall (11 is munmap there) only
- * takes the slow path below; it decides nothing. A task between its
+/* S1 F-PERF: the exec syscalls whose exit closes an exec frame (the syscall
+ * number as the syscall-exit tracepoint sees it: orig_ax on x86, syscallno on
+ * arm64). x86: x86_64 execve/execveat, the ia32 compat execve/execveat, and
+ * the x32 execve/execveat (with the x32 bit). arm64: execve/execveat, and the
+ * AArch32 compat execve/execveat. A number shared with an unrelated native
+ * syscall (11 is munmap on x86_64, listxattr on arm64) only takes the slow
+ * path below; it decides nothing, so no compat-mode load is paid on every
+ * syscall exit. A successful exec leaves the number in place for its exit on
+ * both architectures (arm64 start_thread keeps syscallno). A task between its
  * bprm_creds_for_exec and the exit of that exec runs no other system call,
  * and an exec frame or capsule left open by an exit this filter missed is
  * settled exactly like a skipped exit: by the stale-frame heal at the task's
  * next exec begin or by task_free (the receipt stays pending: fail closed). */
+#if defined(__TARGET_ARCH_x86)
+#define REAL_OWNER_SYSCALL_NR(regs) ((regs)->orig_ax)
 static __always_inline int real_owner_exec_syscall(long nr)
 {
 	return nr == 59 || nr == 322 || nr == 11 || nr == 358 ||
 	       nr == (0x40000000L | 520) || nr == (0x40000000L | 545);
 }
+#elif defined(__TARGET_ARCH_arm64)
+/* syscallno is an s32; a native task's NO_SYSCALL (-1) matches nothing. */
+#define REAL_OWNER_SYSCALL_NR(regs) ((regs)->syscallno)
+static __always_inline int real_owner_exec_syscall(long nr)
+{
+	return nr == 221 || nr == 281 || nr == 11 || nr == 387;
+}
+#else
+/* On another architecture every exec exit would be filtered out (fail
+ * closed, but no exec would ever settle): refuse to build instead. */
+#error "real_owner_exec_syscall: exec syscall numbers for x86 and arm64 only"
+#endif
 /* The capsule part of the one syscall-exit program (exec syscalls only).
  * Each part is its own subprogram called from a frame-less program body,
  * so the deepest chain (the failure terminal's completion) costs no more
@@ -7529,7 +7566,7 @@ SEC("tp_btf/sys_exit")
 int BPF_PROG(real_owner_capsule_terminal, struct pt_regs *regs, long ret)
 {
 	(void)d1_ftrace_witness();
-	if (!real_owner_exec_syscall(regs->orig_ax) || D1_SYS_EXIT_SKIPPED())
+	if (!real_owner_exec_syscall(REAL_OWNER_SYSCALL_NR(regs)) || D1_SYS_EXIT_SKIPPED())
 		return 0;
 #ifdef S1_HAVE_FAILURE_TERMINAL
 	(void)real_owner_failure_terminal(ret);
@@ -8484,12 +8521,3 @@ int opaque_real_owner_work_retry_probe(struct __sk_buff *skb)
 #endif
 char LICENSE[] SEC("license") = "GPL";
 
-/* S1 review 4: real_owner_exec_syscall (the one syscall-exit program's exec
- * filter) uses x86_64 syscall numbers (and its ia32/x32 ABIs). On another
- * architecture every exec exit would be filtered out (fail closed, but no
- * exec would ever settle): refuse to build instead. Kept at the end of the
- * file so that the x86 objects' line information, and so their bytes, do
- * not change. */
-#if !defined(__TARGET_ARCH_x86)
-#error "real_owner_exec_syscall: exec syscall numbers are x86-only"
-#endif

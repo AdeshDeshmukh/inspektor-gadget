@@ -18,31 +18,60 @@ import (
 )
 
 // TestSharedProductObjectsMatchTestdata (D3): sharedProductObjects equals
-// testdata/shared_product_objects.tsv, one object per profile for every
-// kernel (bpf/build-product.sh --check rebuilds them).
+// testdata/shared_product_objects.tsv, one object per profile and
+// architecture for every kernel (bpf/build-product.sh --check rebuilds them),
+// the amd64 lines then the arm64 lines, each in profile order. An object is
+// admitted only on its own architecture.
 func TestSharedProductObjectsMatchTestdata(t *testing.T) {
 	data, err := os.ReadFile("testdata/shared_product_objects.tsv")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]string{}
+	got := map[string]map[string]string{}
+	var order []string
 	for _, line := range strings.Split(string(data), "\n") {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		fields := strings.Split(line, "\t")
-		if len(fields) != 2 || !isLowerHex(fields[1], 64) {
+		if len(fields) != 3 || !isLowerHex(fields[2], 64) {
 			t.Fatalf("testdata line %q", line)
 		}
-		got[fields[0]] = fields[1]
+		if got[fields[1]] == nil {
+			got[fields[1]] = map[string]string{}
+		}
+		got[fields[1]][fields[0]] = fields[2]
+		order = append(order, fields[1]+" "+fields[0])
 	}
-	if !maps.Equal(got, sharedProductObjects) || len(got) != 4 {
+	var want []string
+	for _, arch := range sharedProductArches {
+		for _, q := range sharedProductProfiles {
+			want = append(want, arch+" "+q.Name)
+		}
+	}
+	if !slices.Equal(order, want) {
+		t.Fatalf("testdata order %v, want %v", order, want)
+	}
+	if !maps.EqualFunc(got, sharedProductObjects, maps.Equal) || len(got) != 2 || !slices.Equal(sharedProductArches, []string{"amd64", "arm64"}) {
 		t.Fatalf("testdata %v, sharedProductObjects %v", got, sharedProductObjects)
 	}
-	for _, sum := range got {
-		if !sharedProductObject(sum) || sharedProductObject(strings.ToUpper(sum)) || sharedProductObject("") {
-			t.Fatalf("sharedProductObject(%s)", sum)
+	for _, arch := range sharedProductArches {
+		for _, other := range sharedProductArches {
+			k := arbitraryProductKernel()
+			k.arch = other
+			useProductKernel(t, k)
+			for profile, sum := range got[arch] {
+				if sharedProductObject(sum) != (arch == other) || sharedProductObject(strings.ToUpper(sum)) || sharedProductObject("") {
+					t.Fatalf("on %s: sharedProductObject(%s %s %s)", other, arch, profile, sum)
+				}
+			}
 		}
+	}
+	k := arbitraryProductKernel()
+	k.arch = "riscv64"
+	useProductKernel(t, k)
+	if sharedProductObject(got["amd64"]["g19pkg64"]) || sharedProductObject(got["arm64"]["g19pkg64"]) {
+		t.Fatal("a product object admitted on riscv64")
 	}
 }
 
@@ -89,17 +118,27 @@ func otherProductKernel() *fakeProductKernel {
 	}
 }
 
+// arm64ProductKernel is a healthy fake arm64 kernel build (an AL2023
+// Graviton build).
+func arm64ProductKernel() *fakeProductKernel {
+	return &fakeProductKernel{
+		arch: "arm64", digest: strings.Repeat("a6", 32), release: "6.18.62-127.181.amzn2023.aarch64", buildID: strings.Repeat("4a", 20),
+		lsm: "lockdown,capability,landlock,yama,safesetid,selinux,bpf\n", ftrace: "1\n", tainted: "0\n",
+	}
+}
+
 // productGateKernels are the kernels the gate tests run on: two healthy
-// builds and one whose release carries a suffix.
+// amd64 builds, a healthy arm64 build and one whose release carries a
+// suffix.
 func productGateKernels() map[string]*fakeProductKernel {
 	suffix := otherProductKernel()
 	suffix.release += "+"
-	return map[string]*fakeProductKernel{"ubuntu build": arbitraryProductKernel(), "debian build": otherProductKernel(), "release suffix": suffix}
+	return map[string]*fakeProductKernel{"ubuntu build": arbitraryProductKernel(), "debian build": otherProductKernel(), "arm64 build": arm64ProductKernel(), "release suffix": suffix}
 }
 
 // TestSharedProductKernelGate: every kernel goes through the same checks.
-// Each healthy kernel is admitted with its own identity; on each of them a
-// wrong architecture, an unreadable or malformed identity and every failed
+// Each healthy kernel, amd64 or arm64, is admitted with its own identity; on
+// each of them an architecture other than amd64 and arm64, an unreadable or malformed identity and every failed
 // control is refused with the same check, wrapping both the
 // *KernelCheckError and ErrSharedNativeUnavailable.
 func TestSharedProductKernelGate(t *testing.T) {
@@ -122,11 +161,12 @@ func TestSharedProductKernelGate(t *testing.T) {
 		"bpf LSM prefix only":        {func(k *fakeProductKernel) { k.lsm = "bpfx,selinux" }, KernelCheckBPFLSM, "BPF LSM not active"},
 		"ftrace off":                 {func(k *fakeProductKernel) { k.ftrace = "0\n" }, KernelCheckFtrace, "ftrace is not enabled"},
 		"ftrace read error":          {func(k *fakeProductKernel) { k.ftraceErr = os.ErrPermission }, KernelCheckFtrace, "ftrace_enabled"},
-		"non-amd64":                  {func(k *fakeProductKernel) { k.arch = "arm64" }, KernelCheckArch, "requires amd64, running on arm64"},
+		"other arch":                 {func(k *fakeProductKernel) { k.arch = "riscv64" }, KernelCheckArch, "requires one of amd64, arm64, running on riscv64"},
+		"uname arch spelling":        {func(k *fakeProductKernel) { k.arch = "aarch64" }, KernelCheckArch, "running on aarch64"},
 	}
 	for kname, healthy := range productGateKernels() {
 		useProductKernel(t, healthy)
-		want := KernelIdentity{Arch: "amd64", Release: healthy.release, BTF: healthy.digest, BuildID: healthy.buildID}
+		want := KernelIdentity{Arch: healthy.arch, Release: healthy.release, BTF: healthy.digest, BuildID: healthy.buildID}
 		if got, err := SharedProductKernel(); err != nil || got != want {
 			t.Fatalf("%s: %+v %v, want %+v", kname, got, err, want)
 		}
@@ -161,7 +201,9 @@ func TestSharedProductKernelGate(t *testing.T) {
 // outcome from SharedProductKernel, AdmitKernel, the FMODE_BACKING bit (the
 // live probe on both, a failed probe refusing on both) and the product
 // image admission (the same product objects on both, an unknown object
-// refused on both); the kernel identity never enters the decision.
+// refused on both); the kernel identity never enters the decision. Only the
+// architecture selects the product objects: on arm64 the amd64 objects are
+// refused and the arm64 one admitted.
 func TestSharedProductKernelBuildsIdentical(t *testing.T) {
 	type outcome struct {
 		gate, admit, fmodeOK, fmodeFail string
@@ -196,7 +238,7 @@ func TestSharedProductKernelBuildsIdentical(t *testing.T) {
 		bit, err = sharedFmodeBacking(sharedImageOverlayLayoutOvlFile)
 		o.fmodeFail = fmt.Sprintf("%#x %v", bit, err)
 		sharedFmodeBackingValue = 0
-		for _, object := range []string{sharedProductObjects["g19pkg64"], sharedProductObjects["g19pkg512"], strings.Repeat("cd", 32)} {
+		for _, object := range []string{sharedProductObjects["amd64"]["g19pkg64"], sharedProductObjects["amd64"]["g19pkg512"], sharedProductObjects["arm64"]["g19pkg128"], strings.Repeat("cd", 32)} {
 			err := admitSharedProductImage(sharedProductImageContext(object), sharedProductImageMetadata(), sharedProductResources())
 			if err != nil && !errors.Is(err, ErrSharedNativeUnavailable) {
 				t.Fatalf("untyped image refusal: %v", err)
@@ -211,6 +253,7 @@ func TestSharedProductKernelBuildsIdentical(t *testing.T) {
 		"ftrace off": func(k *fakeProductKernel) { k.ftrace = "0" },
 		"livepatch":  func(k *fakeProductKernel) { k.tainted = "32768" },
 		"arm64":      func(k *fakeProductKernel) { k.arch = "arm64" },
+		"riscv64":    func(k *fakeProductKernel) { k.arch = "riscv64" },
 	} {
 		arbitrary := arbitraryProductKernel()
 		mutate(arbitrary)
@@ -221,8 +264,14 @@ func TestSharedProductKernelBuildsIdentical(t *testing.T) {
 			t.Errorf("%s: %s %+v, %s %+v", name, other.release, got, arbitrary.release, want)
 		}
 		if name == "healthy" && (want.gate != "ok" || want.admit != "ok" || want.fmodeOK != "0x2000000 <nil>" || want.fmodeFail == "0x0 <nil>" ||
-			!reflect.DeepEqual(want.images, []string{"ok", "ok", "refused"})) {
+			!reflect.DeepEqual(want.images, []string{"ok", "ok", "refused", "refused"})) {
 			t.Errorf("healthy kernels: %+v", want)
+		}
+		if name == "arm64" && (want.gate != "ok" || want.admit != "ok" || !reflect.DeepEqual(want.images, []string{"refused", "refused", "ok", "refused"})) {
+			t.Errorf("arm64 kernels: %+v", want)
+		}
+		if name == "riscv64" && (want.gate != "refused arch" || want.admit != "refused arch" || !reflect.DeepEqual(want.images, []string{"refused arch", "refused arch", "refused arch", "refused arch"})) {
+			t.Errorf("riscv64 kernels: %+v", want)
 		}
 	}
 }

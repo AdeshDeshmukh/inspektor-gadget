@@ -610,7 +610,8 @@ func sharedSetDiff(a, b []string) []string {
 // instantiation); every probe program's effective target (resources, after
 // any attach_to override) is its section's own target; and the loaded eBPF
 // object's sha256 (operators.NativeProgramDigestKey) is one of this
-// release's product objects (sharedProductObjects), on every kernel alike.
+// release's product objects of the running architecture
+// (sharedProductObjects), on every kernel of it alike.
 // Every refusal wraps ErrSharedNativeUnavailable.
 func admitSharedProductImage(gc operators.GadgetContext, metadata *viper.Viper, resources *operators.NativeResources) error {
 	kernel, err := sharedProductKernelCheck()

@@ -7,15 +7,16 @@ description: >
 ---
 
 The experimental `enforce_exec` shared engine (the product shared node) is
-one CO-RE object per profile for every kernel. It admits every x86_64 kernel
-the same way, on probes run at agent start and while the agent runs, and
+one CO-RE object per profile and architecture for every kernel. It admits
+every amd64 and arm64 kernel the same way, on probes run at agent start and while the agent runs, and
 refuses any other kernel at agent start with a reported reason
 (`ErrSharedNativeUnavailable`).
 
 Admission checks (`fullruntime.SharedProductKernel`, exported for other
 sections as `AdmitKernel`):
 
-- architecture amd64;
+- architecture amd64 or arm64 (arm64: pins present, Graviton product-load
+  pending), with the product object of that architecture;
 - a readable identity: the vmlinux BTF sha256 (lowercase hex), a non-empty
   release and a lowercase-hex GNU build-id from `/sys/kernel/notes`. The
   identity is reported for status and logs; it is never matched against a
@@ -62,11 +63,12 @@ container with the pinned toolchain (Debian `clang-21` `1:21.1.8-3~bpo13+2`,
 compares their sha256 with the pins; a CI job runs the same scripts. The
 build compiles at fixed neutral paths (`/src/...`), so the objects are
 byte-identical from any checkout and carry no build-host path.
-`make enforce-exec-product-images` also packages each object into its
-product gadget image (one image per profile) and compares the manifest and
+`make enforce-exec-product-images` also packages the objects into the
+product gadget images (one image per profile, an index over one manifest
+per architecture) and compares the manifest and
 index digests with `fullruntime.SharedProductImagePins()`. The images are
 not published to a registry: the node-agent image build rebuilds them into
-its `tracers.tar` and checks the manifest digest; the builder fails on any
+its `tracers.tar` and checks the manifest digest of its architecture; the builder fails on any
 digest that differs from the pins.
 
 Limits every host must plan for (details in the README sections "Geometry

@@ -1,22 +1,29 @@
-# Shared product images (pinset p1). One line per product profile, in
-# profile order; TestSharedProductImagePinsMatchTestdata requires
-# sharedProductImagePins to equal these lines exactly.
+# Shared product images. One image per product profile, in profile order:
+# an OCI index over one manifest per architecture (amd64, then arm64). One
+# line per (profile, architecture), the profile's two lines together in arch
+# order, the index digest repeated on both.
+# TestSharedProductImagePinsMatchTestdata requires sharedProductImagePins to
+# equal these lines exactly.
 #
 # Built by fullruntime.BuildSharedProductImage (cmd/productimages) from the
 # objects build-product.sh rebuilds at the neutral paths /src/inspektor-gadget
-# and /src/btf (stage 1: one CO-RE object per profile,
-# shared_product_objects.tsv). The images are never pushed to a registry:
-# node-agent rebuilds them from source into tracers.tar and must reproduce
-# these digests. The manifest is the linux/amd64 manifest the agent pins; the
-# index holds only that manifest.
+# and /src/btf, per ENFORCE_EXEC_PRODUCT_ARCH (stage 1: one CO-RE object per
+# profile and architecture, shared_product_objects.tsv). The images are never
+# pushed to a registry: node-agent rebuilds them from source into tracers.tar
+# and must reproduce these digests. Each manifest is the linux/<arch>
+# manifest of that architecture's object (the agent pins the manifest of the
+# architecture it checks); the index holds the two manifests in arch order.
 #
 # The images are kernel-neutral: the same image runs on every kernel the
-# product kernel gate admits. The image reference (its tag) is not part of
-# either digest; these are the digests the per-kernel references of pinset p1
-# carried.
+# product kernel gate admits, each pulling its architecture's manifest. The
+# image reference (its tag) is not part of any digest.
 #
-# profile	image	object-sha256	manifest-digest	index-digest
-g19pkg64	enforce-exec-shared:g19pkg64	dfc60d77982143be6f43642eb865abdee9dc6b4e0dd24e7cf17a22f4524389f5	sha256:b64d8ca2f557eddefed4316f3bcbab720c0f77f6ee0e780c9a0fcdf9286835e0	sha256:78fb8d680ca33c2fe3ec04fd12ea8c1bd81b15984ac1f58c2f3d9e2571f117eb
-g19pkg128	enforce-exec-shared:g19pkg128	ee6a2224a89f9bee08b2ec86182ef181662b80be0f3de02017a71c3524d787e3	sha256:7afcd5a4aa33da1e34cdedef815835f61e0a54f19a5527928082778ed3f4cb8b	sha256:7754f868ffc87822409a9218d36de7063212888eb66b754f024753946018100a
-g19pkg256	enforce-exec-shared:g19pkg256	cdcdb7e1816fbd50e180078aa9bccd8a4e9ba5c119440aff9f3ae33800c4091d	sha256:82a0289cfb2f7f3ef44139e34261d4f9e00ad490ab0ee6238eec2fdc82820d13	sha256:7692e2a735d785d7a640368d9292b95e00c25ea6ae1d2af3a26ffc4919d3aa88
-g19pkg512	enforce-exec-shared:g19pkg512	0b13750f7aae72d374a59383a77812619bc7f2bdcdf95f1de137508aa6d5a83c	sha256:82e48703aa427c3f1e849581b72d210b5e7061a339847f3429de5a26f3fb89ba	sha256:0971105183332ee3e8820da2f78eaa9b3ff8257ac065e7d66f525c9bddced5d1
+# profile	image	arch	object-sha256	manifest-digest	index-digest
+g19pkg64	enforce-exec-shared:g19pkg64	amd64	4d60f45bba8561fad465d9d163d9c0c539fbb6e90bd57d7135d851f6e55699b4	sha256:4b60fbcc1bd34d4556f39d220069b2149514f2b38971dea373b0bf1663d83fe8	sha256:fedb83f6aa9d9062e07a4994f76c9ead88e7ab797f9b0ea074fa1b8423380bf6
+g19pkg64	enforce-exec-shared:g19pkg64	arm64	e74a20adc9f11f898a10b448bce1f935a0a201b7d694f78b7e32984bd973b63b	sha256:18930dadf6a5a3d8ff5d442c34bf538fc935bf484014aebf8e54c95bb81a4fc4	sha256:fedb83f6aa9d9062e07a4994f76c9ead88e7ab797f9b0ea074fa1b8423380bf6
+g19pkg128	enforce-exec-shared:g19pkg128	amd64	327e35223f3bcac48810cddc8495b88e0cee10397682875b33b20aecaf14a443	sha256:d0b0b374f763412084a40f985fcefe4fd7ffb8f4925c5ba845d1a6c9784562a5	sha256:1b131292741dff6d49a7a7ab3b33149d3ade39dd4288f68169166c6bc7bb7475
+g19pkg128	enforce-exec-shared:g19pkg128	arm64	9a21f2946e7dc6e6730ec43d4d3d8cb385423d8820cee5887c6a1d58e0fa433a	sha256:7f25813d0af62a1f995a68bad50a1c693aec2c62cd89dffc228ab556ce31ef9d	sha256:1b131292741dff6d49a7a7ab3b33149d3ade39dd4288f68169166c6bc7bb7475
+g19pkg256	enforce-exec-shared:g19pkg256	amd64	232cf0cbc63c2cd47e42c0ea969b0cc944f6bf66514fcdeee016494edfe3a15c	sha256:fafc897bc56fd3b5bb2520e628d84445d6d01f0c5b62b0105be64aa3c40e818e	sha256:fd746396e314b4806a34eca8a1626881f3d2c450959451a7e6cb713285e5f15d
+g19pkg256	enforce-exec-shared:g19pkg256	arm64	673e043b918718533e99e6f4fb40563c29fdf8188594d9443b984ac7d2b1ac65	sha256:8c02fceb65e1d1398b6bec0fe1c3feb8ff4302694d308a32f6ac7e8dcfc68034	sha256:fd746396e314b4806a34eca8a1626881f3d2c450959451a7e6cb713285e5f15d
+g19pkg512	enforce-exec-shared:g19pkg512	amd64	6da191857d4c3bb15f12041847cc8798aa16a963511556836d644258d425e752	sha256:50edcaed2362ff887921eef93b9448c8b3fcd7a6fbd01d8a69c5327d5204fe35	sha256:646bb8062541f643338c38e330bf309582eecc208fffcf2608cc5037b6feb9b5
+g19pkg512	enforce-exec-shared:g19pkg512	arm64	d898a70aad1518d10e3bb2180c87207e92cd96444da86cba7464f975e92cb326	sha256:3ac62de80c01aee4617e3826632cf5d9d20462e9541837d33e61501085d508ee	sha256:646bb8062541f643338c38e330bf309582eecc208fffcf2608cc5037b6feb9b5

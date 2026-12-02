@@ -25,7 +25,8 @@ kernel.
 
 ## Run on a droplet
 
-The test machine must be amd64 with BTF, `bpf` in the active LSM list
+The test machine must be amd64 or arm64 (`PRODUCT_LOAD_ARCH`, default amd64,
+selects the bundle) with BTF, `bpf` in the active LSM list
 (`lsm=...,bpf` on the kernel command line), `kernel.ftrace_enabled=1`, no
 livepatch, cgroup v2 and bpffs at `/sys/fs/bpf`. Treat it as disposable: the
 run loads BPF LSM programs and toggles ftrace.

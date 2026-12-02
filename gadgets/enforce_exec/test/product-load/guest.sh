@@ -7,7 +7,8 @@
 # read-only bundle that host.sh built:
 #
 #   guest.sh <bundle> <out>
-#     bundle  bin/{fullruntime.test,verdict-load,judge,test2json,bpftool},
+#     bundle  bin/{fullruntime.test,verdict-load,judge,test2json,bpftool}
+#             (bin/judge-host is the build host's judge, unused here),
 #             objects/, objects.tsv, layout/, images.tsv, bundle.sha256sums,
 #             common.sh
 #     out     writable; receives <out>/kernel/<step>__<profile>.json (the
@@ -42,6 +43,8 @@ TAG=kernel B=$(cd -- "$1" && pwd) OUT=$2
 # shellcheck source=common.sh
 . "$B/common.sh" || die "no common.sh in the bundle"
 product_require_profiles || exit 3
+# The bundle's architecture must be the machine's (uname -m spelling).
+case $PRODUCT_LOAD_ARCH:$(uname -m) in amd64:x86_64 | arm64:aarch64) ;; *) die "bundle is $PRODUCT_LOAD_ARCH, machine is $(uname -m)" ;; esac
 # The object pins: profile name (g19pkg<N>) to sha256.
 declare -A OBJECT_SHA256=()
 while IFS=$'\t' read -r name sum; do
@@ -262,7 +265,7 @@ for p in $PRODUCT_LOAD_PROFILES; do
 	rmdir "$cga" "$cgb" 2>>"$EV/cgroup-rmdir.log" || echo "guest.sh: cgroup rmdir failed (hygiene row)"
 	s=$(stream ready "$p")
 	admitted=$(grep -o 'product-kernel-admitted: [^"\\]*' "$s" | head -n1)
-	check "$E" kernel_admitted "${admitted:-no admitted identity logged}" -- grep -qF "product-kernel-admitted: arch=amd64 release=$REL btf=$BTF build-id=$BUILDID" "$s"
+	check "$E" kernel_admitted "${admitted:-no admitted identity logged}" -- grep -qF "product-kernel-admitted: arch=$PRODUCT_LOAD_ARCH release=$REL btf=$BTF build-id=$BUILDID" "$s"
 	check "$E" strict_deny_126 "A Strict r1000=126, B Audit r1000=0" -- grep -q 'product-strict-deny A r0=0 r1000=126, product-audit B r0=0 r1000=0' "$s"
 	check "$E" in_test_restart "SIGKILLed child left nothing, restart Ready" -- grep -q 'product-restart: SIGKILLed child left no link or program' "$s"
 

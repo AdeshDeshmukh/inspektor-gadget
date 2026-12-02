@@ -45,8 +45,8 @@ func TestSharedProductManifestSets(t *testing.T) {
 
 // TestSharedProductManifestMatchesObjects (plan 3.8): with
 // IG_ENFORCE_EXEC_PRODUCT_OBJECTS (comma or white-space separated object
-// paths) every object carries exactly the generated name sets and its
-// sha256 is a pinned product ELF of exactly one kernel.
+// paths, of either architecture) every object carries exactly the generated
+// name sets and its sha256 is a pinned product object of an architecture.
 func TestSharedProductManifestMatchesObjects(t *testing.T) {
 	objects := strings.FieldsFunc(os.Getenv("IG_ENFORCE_EXEC_PRODUCT_OBJECTS"), func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 	if len(objects) == 0 {
@@ -68,7 +68,12 @@ func TestSharedProductManifestMatchesObjects(t *testing.T) {
 			t.Errorf("%s: programs %v, manifest %v", path, got, sharedProductManifestPrograms)
 		}
 		sum := sha256.Sum256(data)
-		if digest := hex.EncodeToString(sum[:]); !sharedProductObject(digest) {
+		digest := hex.EncodeToString(sum[:])
+		found := false
+		for _, objects := range sharedProductObjects {
+			found = found || slices.Contains(slices.Collect(maps.Values(objects)), digest)
+		}
+		if !found {
 			t.Errorf("%s: sha256 %s is not a product object", path, digest)
 		}
 	}

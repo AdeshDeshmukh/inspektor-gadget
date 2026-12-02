@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command verdict-load is a test-only load gate for default-off enforce_exec
-// candidate objects on a disposable test machine (any amd64 kernel). It loads (never
+// candidate objects on a disposable test machine (any amd64 or arm64 kernel). It loads (never
 // attaches) the collection and reports per-program verifier statistics. It
 // never runs a program and never pins a map.
 package main
@@ -24,8 +24,8 @@ import (
 )
 
 func kernelCheck() (string, error) {
-	if runtime.GOARCH != "amd64" {
-		return "", fmt.Errorf("amd64 only")
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		return "", fmt.Errorf("amd64 or arm64 only")
 	}
 	var u unix.Utsname
 	if err := unix.Uname(&u); err != nil {

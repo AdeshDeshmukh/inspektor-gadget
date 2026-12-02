@@ -284,7 +284,12 @@ static __attribute__((noinline)) int exec_map_cover(struct em_cover *c)
 	c->dev = s->metadata.image_dev;
 	c->flags = s->metadata.exec_map_flags;
 	c->generation = s->generation;
-	asm volatile("" ::: "memory");
+	/* The seqlock read barrier: the record's fields are read before its
+	 * re-check (x86 keeps the order; arm64 fences). A failed fence leaves
+	 * the cover inconsistent, so the caller retries or treats it as
+	 * UNKNOWN; the early allows below never see a reclaimed record. */
+	if (SE_SMP_MB())
+		return class;
 	c->consistent = s->serial == serial && s->phase == SE_SNAPSHOT_ACTIVE;
 	c->known = c->consistent && c->handle && c->dev;
 	return class;

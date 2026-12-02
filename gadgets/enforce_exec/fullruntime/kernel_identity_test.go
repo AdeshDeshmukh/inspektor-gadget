@@ -12,14 +12,14 @@ import (
 )
 
 // TestAdmitKernel: every kernel is admitted the same way, on its checks:
-// any build that passes them returns its own identity; a wrong
-// architecture, a failed control and an unreadable or malformed identity
+// any build that passes them, amd64 or arm64, returns its own identity; an
+// architecture other than amd64 and arm64, a failed control and an unreadable or malformed identity
 // are refused with a bare *KernelCheckError (it does not wrap
 // ErrSharedNativeUnavailable).
 func TestAdmitKernel(t *testing.T) {
-	for _, k := range []*fakeProductKernel{arbitraryProductKernel(), otherProductKernel()} {
+	for _, k := range []*fakeProductKernel{arbitraryProductKernel(), otherProductKernel(), arm64ProductKernel()} {
 		useProductKernel(t, k)
-		want := KernelIdentity{Arch: "amd64", Release: k.release, BTF: k.digest, BuildID: k.buildID}
+		want := KernelIdentity{Arch: k.arch, Release: k.release, BTF: k.digest, BuildID: k.buildID}
 		if got, err := AdmitKernel(); err != nil || got != want {
 			t.Fatalf("%s: %+v %v", k.release, got, err)
 		}
@@ -36,8 +36,10 @@ func TestAdmitKernel(t *testing.T) {
 		mutate func(*fakeProductKernel)
 		check  string
 	}{
-		{"other arch", func(k *fakeProductKernel) { k.arch = "arm64" }, KernelCheckArch},
+		{"other arch", func(k *fakeProductKernel) { k.arch = "riscv64" }, KernelCheckArch},
+		{"empty arch", func(k *fakeProductKernel) { k.arch = "" }, KernelCheckArch},
 		{"uname arch spelling", func(k *fakeProductKernel) { k.arch = "x86_64" }, KernelCheckArch},
+		{"uname arm64 spelling", func(k *fakeProductKernel) { k.arch = "aarch64" }, KernelCheckArch},
 		{"no bpf LSM", func(k *fakeProductKernel) { k.lsm = "selinux" }, KernelCheckBPFLSM},
 		{"LSM read failure", func(k *fakeProductKernel) { k.lsmErr = readErr }, KernelCheckBPFLSM},
 		{"ftrace off", func(k *fakeProductKernel) { k.ftrace = "0\n" }, KernelCheckFtrace},

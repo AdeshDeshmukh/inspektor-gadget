@@ -5,17 +5,24 @@
 
 // Regenerate by hand (not via go generate: CI has no product objects):
 //
-//	go run ./internal/genproductmanifest -o shared_product_manifest.go <product objects>
+//	go run ./internal/genproductmanifest -o shared_product_manifest.go -objects DIR
+//
+// DIR holds DIR/amd64/*.bpf.o and DIR/arm64/*.bpf.o (build-product.sh).
 
 package fullruntime
 
 // sharedProductManifestMaps and sharedProductManifestPrograms are the exact
 // map and program name sets of the shared product object, generated from
-// the product objects with sha256:
-//   - ee6a2224a89f9bee08b2ec86182ef181662b80be0f3de02017a71c3524d787e3
-//   - dfc60d77982143be6f43642eb865abdee9dc6b4e0dd24e7cf17a22f4524389f5
-//   - cdcdb7e1816fbd50e180078aa9bccd8a4e9ba5c119440aff9f3ae33800c4091d
-//   - 0b13750f7aae72d374a59383a77812619bc7f2bdcdf95f1de137508aa6d5a83c
+// the product objects of every architecture (the name sets are identical
+// across architectures) with sha256:
+//   - amd64 232cf0cbc63c2cd47e42c0ea969b0cc944f6bf66514fcdeee016494edfe3a15c
+//   - amd64 327e35223f3bcac48810cddc8495b88e0cee10397682875b33b20aecaf14a443
+//   - amd64 4d60f45bba8561fad465d9d163d9c0c539fbb6e90bd57d7135d851f6e55699b4
+//   - amd64 6da191857d4c3bb15f12041847cc8798aa16a963511556836d644258d425e752
+//   - arm64 673e043b918718533e99e6f4fb40563c29fdf8188594d9443b984ac7d2b1ac65
+//   - arm64 9a21f2946e7dc6e6730ec43d4d3d8cb385423d8820cee5887c6a1d58e0fa433a
+//   - arm64 d898a70aad1518d10e3bb2180c87207e92cd96444da86cba7464f975e92cb326
+//   - arm64 e74a20adc9f11f898a10b448bce1f935a0a201b7d694f78b7e32984bd973b63b
 //
 // Product admission refuses any other name set (validateSharedProductManifest).
 var sharedProductManifestMaps = []string{
@@ -113,6 +120,7 @@ var sharedProductManifestMaps = []string{
 	"se_opaque_work_payload",
 	"se_opaque_work_sequence",
 	"se_opaque_work_zero",
+	"se_order_fence",
 	"se_owk_visit_claims",
 	"se_receipts",
 	"se_route_index",

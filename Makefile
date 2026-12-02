@@ -357,22 +357,24 @@ clang-format:
 		-v $(shell pwd):/work -w /work $(GADGET_BUILDER) \
 		make clang-format-outside-docker
 
-# Rebuild the pinned enforce_exec product objects in the CI job's pinned
-# Debian trixie image and compare them with their pins (objects in
-# $(ENFORCE_EXEC_PRODUCT_OUT)); enforce-exec-product-images then packages
-# them into the product gadget images (OCI layout in
-# $(ENFORCE_EXEC_PRODUCT_OUT)/layout) and compares their digests with
-# fullruntime.SharedProductImagePins.
+# Rebuild the pinned enforce_exec product objects of both architectures in
+# the CI job's pinned Debian trixie image and compare them with their pins
+# (objects in $(ENFORCE_EXEC_PRODUCT_OUT)/amd64 and /arm64);
+# enforce-exec-product-images then packages them into the product gadget
+# images, one index over the amd64 and arm64 manifests per profile (OCI
+# layout in $(ENFORCE_EXEC_PRODUCT_OUT)/layout), and compares their digests
+# with fullruntime.SharedProductImagePins.
 ENFORCE_EXEC_PRODUCT_IMAGE ?= debian@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
 ENFORCE_EXEC_PRODUCT_OUT ?= $(shell pwd)/enforce-exec-product-objects
 .PHONY: enforce-exec-product-objects
 enforce-exec-product-objects:
-	mkdir -p $(ENFORCE_EXEC_PRODUCT_OUT)
+	mkdir -p $(ENFORCE_EXEC_PRODUCT_OUT)/amd64 $(ENFORCE_EXEC_PRODUCT_OUT)/arm64
 	docker run --rm -e ENFORCE_EXEC_PRODUCT_CONTAINER=1 \
 		-v $(shell pwd):/checkout:ro -v $(ENFORCE_EXEC_PRODUCT_OUT):/out \
 		$(ENFORCE_EXEC_PRODUCT_IMAGE) bash -c ' \
 		/checkout/gadgets/enforce_exec/fullruntime/bpf/install-product-toolchain.sh /tmp/debs && \
-		/checkout/gadgets/enforce_exec/fullruntime/bpf/build-product.sh --check /out'
+		ENFORCE_EXEC_PRODUCT_ARCH=amd64 /checkout/gadgets/enforce_exec/fullruntime/bpf/build-product.sh --check /out/amd64 && \
+		ENFORCE_EXEC_PRODUCT_ARCH=arm64 /checkout/gadgets/enforce_exec/fullruntime/bpf/build-product.sh --check /out/arm64'
 
 .PHONY: enforce-exec-product-images
 enforce-exec-product-images: enforce-exec-product-objects
@@ -380,6 +382,17 @@ enforce-exec-product-images: enforce-exec-product-objects
 	CGO_ENABLED=0 go run ./gadgets/enforce_exec/fullruntime/cmd/productimages \
 		-objects $(ENFORCE_EXEC_PRODUCT_OUT) -layout $(ENFORCE_EXEC_PRODUCT_OUT)/layout \
 		-json $(ENFORCE_EXEC_PRODUCT_OUT)/product-images.json
+
+# Rotate every product object and image pin after a change of the object
+# bytes (bpf/rotate-product-pins.sh): build both architectures twice in the
+# pinned image, replace the object pins, regenerate
+# shared_product_manifest.go, then the manifest and index pins. Work files in
+# $(ENFORCE_EXEC_PRODUCT_PINS_OUT).
+ENFORCE_EXEC_PRODUCT_PINS_OUT ?= $(shell pwd)/enforce-exec-product-objects/pins-$(shell date -u +%Y%m%dt%H%M%Sz)
+.PHONY: enforce-exec-product-pins
+enforce-exec-product-pins:
+	ENFORCE_EXEC_PRODUCT_IMAGE=$(ENFORCE_EXEC_PRODUCT_IMAGE) CGO_ENABLED=0 \
+		gadgets/enforce_exec/fullruntime/bpf/rotate-product-pins.sh $(ENFORCE_EXEC_PRODUCT_PINS_OUT)
 
 # The product object-load run (gadgets/enforce_exec/test/product-load/README.md):
 # build the bundle, run it as root over ssh on a disposable test machine
