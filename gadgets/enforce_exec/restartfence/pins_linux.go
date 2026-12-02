@@ -726,7 +726,16 @@ func reopenFencePins(dir *os.File, spec *ebpf.CollectionSpec, boot, digest strin
 	return reopenFencePinsForProfile(dir, spec, boot, digest, legacyPinProfile)
 }
 
-func reopenFencePinsForProfile(dir *os.File, spec *ebpf.CollectionSpec, boot, digest string, profile pinProfile) (_ *pinnedFence, retErr error) {
+func reopenFencePinsForProfile(dir *os.File, spec *ebpf.CollectionSpec, boot, digest string, profile pinProfile) (*pinnedFence, error) {
+	return reopenFencePinsMode(dir, spec, boot, digest, profile, nil)
+}
+
+// reopenFencePinsMode opens the manifest and map pins with mapOpts (nil for
+// read-write; InspectNodeGraph passes ReadOnly so its descriptors cannot
+// write). Link pins are always opened read-write: the kernel refuses a
+// read-only BPF_OBJ_GET of a link, and holding a link descriptor changes
+// nothing (closing it does not detach a pinned link).
+func reopenFencePinsMode(dir *os.File, spec *ebpf.CollectionSpec, boot, digest string, profile pinProfile, mapOpts *ebpf.LoadPinOptions) (_ *pinnedFence, retErr error) {
 	p := &pinnedFence{dir: dir, maps: map[string]*ebpf.Map{}, programs: map[string]*ebpf.Program{}, links: map[string]link.Link{}, profile: profile}
 	defer func() {
 		if retErr != nil {
@@ -752,7 +761,7 @@ func reopenFencePinsForProfile(dir *os.File, spec *ebpf.CollectionSpec, boot, di
 			return nil, fmt.Errorf("unexpected fence pin %q", entry.Name())
 		}
 	}
-	p.manifest, err = ebpf.LoadPinnedMap(fencePinPath(dir, "manifest"), nil)
+	p.manifest, err = ebpf.LoadPinnedMap(fencePinPath(dir, "manifest"), mapOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -775,7 +784,7 @@ func reopenFencePinsForProfile(dir *os.File, spec *ebpf.CollectionSpec, boot, di
 		return nil, err
 	}
 	for _, row := range manifest.Maps {
-		m, err := ebpf.LoadPinnedMap(fencePinPath(dir, fenceMapPin(row.Name)), nil)
+		m, err := ebpf.LoadPinnedMap(fencePinPath(dir, fenceMapPin(row.Name)), mapOpts)
 		if err != nil {
 			return nil, err
 		}
