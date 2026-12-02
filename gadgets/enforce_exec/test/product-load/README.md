@@ -43,7 +43,8 @@ make enforce-exec-product-load ENFORCE_EXEC_PRODUCT_LOAD_RUN=/path/run-1 ENFORCE
 
 Without ssh access from the workstation, do `remote` by hand: copy
 `/path/run-1/bundle` to the machine, run
-`PRODUCT_LOAD_RUN=<run-id> bundle/guest.sh bundle out` as root, copy
+`PRODUCT_LOAD_RUN=<run-id> bundle/guest.sh bundle out` as root (the
+architecture comes from `bundle/arch`), copy
 `out/kernel` back to `/path/run-1/results/kernel` and write its `infra.tsv`
 (`name<TAB>exit-code<TAB>detail` per step, e.g. `guest	0	guest.sh exit`)
 before `host.sh judge`.

@@ -9,7 +9,7 @@
 #   guest.sh <bundle> <out>
 #     bundle  bin/{fullruntime.test,verdict-load,judge,test2json,bpftool}
 #             (bin/judge-host is the build host's judge, unused here),
-#             objects/, objects.tsv, layout/, images.tsv, bundle.sha256sums,
+#             arch, objects/, objects.tsv, layout/, images.tsv, bundle.sha256sums,
 #             common.sh
 #     out     writable; receives <out>/kernel/<step>__<profile>.json (the
 #             test2json streams the judge reads) and <out>/kernel/evidence/
@@ -42,6 +42,12 @@ TAG=kernel B=$(cd -- "$1" && pwd) OUT=$2
 [[ $(id -u) == 0 ]] || die "root required"
 # shellcheck source=common.sh
 . "$B/common.sh" || die "no common.sh in the bundle"
+# The bundle's architecture (host.sh build writes bundle/arch); an explicit
+# PRODUCT_LOAD_ARCH must agree with it.
+BUNDLE_ARCH=$(cat "$B/arch" 2>/dev/null) || die "no arch in the bundle"
+[[ -z ${PRODUCT_LOAD_ARCH:-} || $PRODUCT_LOAD_ARCH == "$BUNDLE_ARCH" ]] ||
+	die "PRODUCT_LOAD_ARCH=$PRODUCT_LOAD_ARCH, bundle is $BUNDLE_ARCH"
+PRODUCT_LOAD_ARCH=$BUNDLE_ARCH
 product_require_profiles || exit 3
 # The bundle's architecture must be the machine's (uname -m spelling).
 case $PRODUCT_LOAD_ARCH:$(uname -m) in amd64:x86_64 | arm64:aarch64) ;; *) die "bundle is $PRODUCT_LOAD_ARCH, machine is $(uname -m)" ;; esac

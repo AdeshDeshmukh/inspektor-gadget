@@ -15,15 +15,21 @@
  * shared. The result is used, or clang emits the unordered non-fetch form.
  *
  * SE_SMP_MB() is 0 when fenced, -1 when the per-CPU word cannot be looked
- * up; every caller then treats its bracket as UNKNOWN (fail closed). The map
- * is defined on both architectures so that both objects carry the same map
- * set; x86 never uses it. */
+ * up; every caller then treats its bracket as UNKNOWN (fail closed).
+ *
+ * The map exists where the fence can run: every arm64 build, and the product
+ * composition on both architectures (so both product objects carry the same
+ * map set; x86 never uses it). x86 diagnostic candidates get no map, so
+ * their exact map sets are unchanged. */
+#if defined(__TARGET_ARCH_arm64) ||                                \
+	defined(ENFORCE_EXEC_POOL_OPAQUE_PRODUCT_PUBLISHER_CANDIDATE)
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, 1);
 	__type(key, __u32);
 	__type(value, __u64);
 } se_order_fence SEC(".maps");
+#endif
 
 #if defined(__TARGET_ARCH_arm64)
 static __always_inline int se_smp_mb(void)

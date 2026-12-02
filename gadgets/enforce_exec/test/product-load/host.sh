@@ -89,6 +89,8 @@ cmd_build() {
 		"$REPO/gadgets/enforce_exec/fullruntime/testdata/shared_product_objects.tsv" >"$b/objects.tsv"
 	rc=$?
 	infra pins "$rc" "objects.tsv: the $PRODUCT_LOAD_ARCH rows of testdata/shared_product_objects.tsv"
+	# The bundle's architecture, for guest.sh (also when run by hand).
+	printf '%s\n' "$PRODUCT_LOAD_ARCH" >"$b/arch"
 	[[ $rc == 0 ]] || return 1
 	cp -- "$b/objects.tsv" "$R/evidence/"
 
