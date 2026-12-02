@@ -115,7 +115,8 @@ Each run, in this order:
    then `/sys/kernel/security/lsm`), cgroup v2 (v1/hybrid membership is
    refused `cgroup-v1`; a hidden cgroup2 mount is `node-check-failed`). A
    node with the fleet-wide qualification enrollment
-   (`/etc/kubescape/fence-retirement`) is refused.
+   (`/etc/kubescape/fence-retirement`) is refused `fleet-managed` (see
+   "Fleet enrollment check" below).
 3. Creates the bpffs parent `/sys/fs/bpf/kubescape` if it is missing (only on
    bpffs, 0700, owned by root; an existing parent must already be that) and
    takes its lock without waiting. If the boot ID read while preparing the
@@ -196,9 +197,31 @@ pods fenced. The caller passes `ReclaimRetired` only when all of these hold:
 
 `OpenDesignated` and `RetireDesignatedByOwner` read this boot's record and,
 only when there is none, the fleet-wide qualification enrollment; a node with
-both is refused. The record is checked for owner root and no group/other
-write, not for an exact mode. It is defense in depth, not a boundary against
-a root process on the node.
+both (a record and the fleet directory, checked as below) is refused. The
+record is checked for owner root and no group/other write, not for an exact
+mode. It is defense in depth, not a boundary against a root process on the
+node.
+
+### Fleet enrollment check
+
+The chart does not mount `/etc/kubescape/fence-retirement` into node-agent,
+so the check (`NodeRecords.FleetManaged`, used by the provisioner and by the
+"both" refusal) looks in two places:
+
+1. `/etc/kubescape/fence-retirement` in the process's own view (a mounted
+   fleet directory still counts).
+2. When `HOST_ROOT` is set and is not `/`: the same path below the host root
+   (node-agent mounts it at `/host`). The provisioner is node-agent's child
+   process and inherits `HOST_ROOT`. The path is opened with `openat2`
+   `RESOLVE_IN_ROOT` relative to the host root, so a host symlink resolves
+   as it would on the host, never into the container's view; the last
+   component is not followed.
+
+Either one present means fleet-managed. Only a clean `ENOENT` counts as
+absent; any other error (an unreadable or non-directory component, a missing
+or relative `HOST_ROOT`, `openat2` unavailable) counts as present and is
+reported, so provisioning is refused `fleet-managed` and the designated read
+fails rather than reporting "both".
 
 ## Emergency removal (break-glass)
 

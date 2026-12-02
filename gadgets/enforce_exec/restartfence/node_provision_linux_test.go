@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -348,6 +350,46 @@ func TestNodeProvisionPrechecksCreateNothing(t *testing.T) {
 	}
 	if err := bpfInLSMList("capability,bpfilter"); !errors.Is(err, ErrUnsupportedNode) {
 		t.Fatalf("substring accepted as BPF LSM: %v", err)
+	}
+}
+
+// hostFleetRecords is the fake store with the production fleet check.
+type hostFleetRecords struct {
+	*fakeNodeRecords
+	host nodeRecordStore
+}
+
+func (r hostFleetRecords) FleetManaged() (bool, error) { return r.host.FleetManaged() }
+
+// node-agent does not mount the fleet directory; the provisioner, its child
+// process, inherits HOST_ROOT and is refused on the host's fleet directory.
+func TestNodeProvisionRefusesHostFleetEnrollment(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("HOST_ROOT", host)
+	f := newProvisionFixture()
+	f.env.records = hostFleetRecords{fakeNodeRecords: f.records, host: hostNodeProvisionEnv().records}
+	if out := f.run(t, NodeProvisionRequest{}); out.Outcome != NodeProvisionCreated {
+		t.Fatalf("node without a fleet enrollment = %+v", out)
+	}
+
+	if err := os.MkdirAll(filepath.Join(host, "etc/kubescape/fence-retirement"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f = newProvisionFixture()
+	f.env.records = hostFleetRecords{fakeNodeRecords: f.records, host: hostNodeProvisionEnv().records}
+	requireRefused(t, f.run(t, NodeProvisionRequest{}), ReasonFleetManaged)
+	if f.opened || len(f.log) != 0 {
+		t.Fatalf("operations on a host fleet-managed node: opened %v, %v", f.opened, f.log)
+	}
+
+	// A host fleet path that cannot be checked is refused, not taken as absent.
+	t.Setenv("HOST_ROOT", filepath.Join(host, "missing"))
+	f = newProvisionFixture()
+	f.env.records = hostFleetRecords{fakeNodeRecords: f.records, host: hostNodeProvisionEnv().records}
+	out := f.run(t, NodeProvisionRequest{})
+	requireRefused(t, out, ReasonFleetManaged)
+	if !strings.Contains(out.Detail, "host fleet enrollment directory") || f.opened {
+		t.Fatalf("unchecked host fleet path = %+v", out)
 	}
 }
 

@@ -253,6 +253,29 @@ func TestDesignatedEnrollmentPrefersNodeRecordAndFallsBackOnlyOnAbsence(t *testi
 			t.Fatalf("node with both enrollments accepted: %v", err)
 		}
 	})
+	t.Run("both enrollments through the host view", func(t *testing.T) {
+		records, _ := testNodeRecords(t, 0o755, 0o400, raw)
+		records.hostRoot = t.TempDir()
+		if err := os.MkdirAll(filepath.Join(records.hostRoot, fleetEnrollmentDir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := designatedEnrollmentWith(context.Background(), records, boot, func(context.Context) (StartupEnrollment, error) {
+			return fleetResult, nil
+		})
+		if !errors.Is(err, errEnrollment) || !strings.Contains(err.Error(), "both") {
+			t.Fatalf("node with a node-local record and the host's fleet enrollment accepted: %v", err)
+		}
+	})
+	t.Run("failed host fleet lookup is reported, not taken for both", func(t *testing.T) {
+		records, _ := testNodeRecords(t, 0o755, 0o400, raw)
+		records.hostRoot = filepath.Join(t.TempDir(), "missing")
+		_, err := designatedEnrollmentWith(context.Background(), records, boot, func(context.Context) (StartupEnrollment, error) {
+			return fleetResult, nil
+		})
+		if !errors.Is(err, errEnrollment) || !errors.Is(err, unix.ENOENT) || strings.Contains(err.Error(), "both") {
+			t.Fatalf("failed host fleet lookup = %v", err)
+		}
+	})
 	t.Run("failed fleet lookup is reported, not taken for both", func(t *testing.T) {
 		records, _ := testNodeRecords(t, 0o755, 0o400, raw)
 		// A regular file where the fleet path needs a directory: ENOTDIR.
@@ -293,6 +316,115 @@ func TestDesignatedEnrollmentPrefersNodeRecordAndFallsBackOnlyOnAbsence(t *testi
 			t.Fatalf("cancelled read accepted: %v", err)
 		}
 	})
+}
+
+func TestFleetManagedSeesTheHostRoot(t *testing.T) {
+	mkdir := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newRecords := func(t *testing.T) NodeRecords {
+		return NodeRecords{base: testRecordBase(t), owner: uint32(os.Geteuid()), hostRoot: t.TempDir()}
+	}
+	for _, tc := range []struct {
+		name    string
+		setup   func(t *testing.T, r *NodeRecords)
+		managed bool
+		err     error
+	}{
+		{"absent in both views", func(*testing.T, *NodeRecords) {}, false, nil},
+		{"present in this process's view", func(t *testing.T, r *NodeRecords) {
+			mkdir(t, filepath.Join(r.base, fleetEnrollmentDir))
+		}, true, nil},
+		{"present on the host", func(t *testing.T, r *NodeRecords) {
+			mkdir(t, filepath.Join(r.hostRoot, fleetEnrollmentDir))
+		}, true, nil},
+		{"present in both views", func(t *testing.T, r *NodeRecords) {
+			mkdir(t, filepath.Join(r.base, fleetEnrollmentDir))
+			mkdir(t, filepath.Join(r.hostRoot, fleetEnrollmentDir))
+		}, true, nil},
+		{"host fleet path is a dangling symlink", func(t *testing.T, r *NodeRecords) {
+			mkdir(t, filepath.Join(r.hostRoot, "etc/kubescape"))
+			if err := os.Symlink("/nowhere", filepath.Join(r.hostRoot, fleetEnrollmentDir)); err != nil {
+				t.Fatal(err)
+			}
+		}, true, nil},
+		{"absolute host symlink resolves on the host", func(t *testing.T, r *NodeRecords) {
+			mkdir(t, filepath.Join(r.hostRoot, "etc"))
+			mkdir(t, filepath.Join(r.hostRoot, "data/kubescape/fence-retirement"))
+			if err := os.Symlink("/data/kubescape", filepath.Join(r.hostRoot, "etc/kubescape")); err != nil {
+				t.Fatal(err)
+			}
+		}, true, nil},
+		{"host symlink never resolves into this process's view", func(t *testing.T, r *NodeRecords) {
+			// The link target exists only outside the host root: resolved
+			// in the host root it is absent.
+			outside := t.TempDir()
+			mkdir(t, filepath.Join(outside, "fence-retirement"))
+			mkdir(t, filepath.Join(r.hostRoot, "etc"))
+			if err := os.Symlink(outside, filepath.Join(r.hostRoot, "etc/kubescape")); err != nil {
+				t.Fatal(err)
+			}
+		}, false, nil},
+		{"host path not checkable (ENOTDIR)", func(t *testing.T, r *NodeRecords) {
+			if err := os.WriteFile(filepath.Join(r.hostRoot, "etc"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, true, unix.ENOTDIR},
+		{"host root missing", func(t *testing.T, r *NodeRecords) {
+			r.hostRoot = filepath.Join(r.hostRoot, "missing")
+		}, true, unix.ENOENT},
+		{"host root not absolute", func(t *testing.T, r *NodeRecords) {
+			r.hostRoot = "host"
+		}, true, errEnrollment},
+		{"host root is / (same view)", func(t *testing.T, r *NodeRecords) {
+			r.hostRoot = "/"
+		}, false, nil},
+		{"no host root", func(t *testing.T, r *NodeRecords) {
+			// Present only on the would-be host: not consulted.
+			mkdir(t, filepath.Join(r.hostRoot, fleetEnrollmentDir))
+			r.hostRoot = ""
+		}, false, nil},
+		{"host path unreadable (EACCES)", func(t *testing.T, r *NodeRecords) {
+			if os.Geteuid() == 0 {
+				t.Skip("root bypasses directory permissions")
+			}
+			mkdir(t, filepath.Join(r.hostRoot, "etc/kubescape"))
+			if err := os.Chmod(filepath.Join(r.hostRoot, "etc"), 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(filepath.Join(r.hostRoot, "etc"), 0o755) })
+		}, true, unix.EACCES},
+		{"container error is not masked by the host view", func(t *testing.T, r *NodeRecords) {
+			if err := os.WriteFile(filepath.Join(r.base, "etc"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, true, unix.ENOTDIR},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRecords(t)
+			tc.setup(t, &r)
+			managed, err := r.FleetManaged()
+			if managed != tc.managed || (tc.err == nil) != (err == nil) ||
+				(tc.err != nil && (!errors.Is(err, tc.err) || !errors.Is(err, errEnrollment))) {
+				t.Fatalf("FleetManaged = %v, %v; want %v, %v", managed, err, tc.managed, tc.err)
+			}
+		})
+	}
+}
+
+func TestHostNodeRecordsReadsHostRoot(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("HOST_ROOT", host)
+	if got := HostNodeRecords(); got.hostRoot != host || got.base != "/" || got.owner != 0 {
+		t.Fatalf("HostNodeRecords = %+v", got)
+	}
+	t.Setenv("HOST_ROOT", "")
+	if got := HostNodeRecords(); got.hostRoot != "" {
+		t.Fatalf("HostNodeRecords without HOST_ROOT = %+v", got)
+	}
 }
 
 func TestLocalBootIDIsCanonical(t *testing.T) {

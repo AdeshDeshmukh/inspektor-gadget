@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -102,10 +103,17 @@ func decodeNodeEnrollment(raw []byte) (NodeEnrollment, error) {
 type NodeRecords struct {
 	base  string
 	owner uint32
+	// hostRoot, when set, is where the host's root is mounted; FleetManaged
+	// also checks the fleet directory there.
+	hostRoot string
 }
 
-// HostNodeRecords is NodeEnrollmentDir on the host, owned by root.
-func HostNodeRecords() NodeRecords { return NodeRecords{base: "/", owner: 0} }
+// HostNodeRecords is NodeEnrollmentDir on the host, owned by root. When
+// HOST_ROOT names the host root (node-agent mounts it at /host and does not
+// mount the fleet directory), FleetManaged also checks the host's view.
+func HostNodeRecords() NodeRecords {
+	return NodeRecords{base: "/", owner: 0, hostRoot: os.Getenv("HOST_ROOT")}
+}
 
 func nodeEnrollmentName(boot string) string { return "enrollment-" + boot + ".json" }
 
@@ -229,17 +237,54 @@ func (r NodeRecords) Enrollment(boot string) (NodeEnrollment, []byte, error) {
 }
 
 // FleetManaged reports whether the fleet-wide qualification enrollment
-// directory exists. Anything but a clean ENOENT counts as present.
+// directory exists, in this process's view or, when hostRoot is set, in the
+// host's. Either one present counts. Anything but a clean ENOENT counts as
+// present, with the error.
 func (r NodeRecords) FleetManaged() (bool, error) {
 	var st unix.Stat_t
 	err := unix.Lstat(filepath.Join(r.base, fleetEnrollmentDir), &st)
 	switch {
 	case errors.Is(err, unix.ENOENT):
-		return false, nil
 	case err != nil:
 		return true, fmt.Errorf("%w: fleet enrollment directory: %w", errEnrollment, err)
 	default:
 		return true, nil
+	}
+	if r.hostRoot == "" || filepath.Clean(r.hostRoot) == "/" {
+		return false, nil
+	}
+	return hostFleetManaged(r.hostRoot)
+}
+
+// hostFleetManaged checks fleetEnrollmentDir below the host root. Symlinks
+// are resolved as on the host (RESOLVE_IN_ROOT), so a host symlink never
+// resolves into this process's view; the last component is not followed.
+func hostFleetManaged(hostRoot string) (bool, error) {
+	if !filepath.IsAbs(hostRoot) {
+		return true, fmt.Errorf("%w: host fleet enrollment directory: HOST_ROOT %q is not absolute", errEnrollment, hostRoot)
+	}
+	root, err := unix.Open(hostRoot, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return true, fmt.Errorf("%w: host fleet enrollment directory: open host root: %w", errEnrollment, err)
+	}
+	defer unix.Close(root)
+	how := &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
+	}
+	for attempt := 0; ; attempt++ {
+		fd, err := unix.Openat2(root, strings.TrimPrefix(fleetEnrollmentDir, "/"), how)
+		switch {
+		case err == nil:
+			unix.Close(fd)
+			return true, nil
+		case errors.Is(err, unix.ENOENT):
+			return false, nil
+		case (errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR)) && attempt < 3:
+			continue
+		default:
+			return true, fmt.Errorf("%w: host fleet enrollment directory: %w", errEnrollment, err)
+		}
 	}
 }
 
