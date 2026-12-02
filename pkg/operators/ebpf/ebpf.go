@@ -65,12 +65,15 @@ import (
 // collectionLoadMu serializes ebpf.NewCollectionWithOptions across gadgets.
 var collectionLoadMu sync.Mutex
 
+// loadCollection is ebpf.NewCollectionWithOptions; tests replace it.
+var loadCollection = ebpf.NewCollectionWithOptions
+
 // newCollectionSerialized loads a collection under collectionLoadMu. The
 // deferred unlock keeps the lock usable if the load panics.
 func newCollectionSerialized(spec *ebpf.CollectionSpec, opts ebpf.CollectionOptions) (*ebpf.Collection, error) {
 	collectionLoadMu.Lock()
 	defer collectionLoadMu.Unlock()
-	return ebpf.NewCollectionWithOptions(spec, opts)
+	return loadCollection(spec, opts)
 }
 
 const (

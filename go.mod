@@ -270,4 +270,7 @@ require (
 
 // Fork required for bounded error wrapping (https://github.com/cilium/ebpf/pull/2143)
 // and ExactSymbol (https://github.com/matthyx/ebpf/commit/b1f2a88f2b0300bded539bfebc00325fe6abaa77).
-replace github.com/cilium/ebpf => github.com/matthyx/ebpf v0.0.0-20261031204108-354976c37b37
+// Temporarily AlonLiwsky/ebpf: matthyx/ebpf 354976c37b37 plus the BTF base decoder lock
+// (https://github.com/matthyx/ebpf/pull/2).
+// Move back to matthyx/ebpf once that change merges there.
+replace github.com/cilium/ebpf => github.com/AlonLiwsky/ebpf v0.0.0-20261202160929-072c8ca4121e
