@@ -111,10 +111,12 @@ allow/deny default, and audit/enforce/off mode. Denies override matching allows.
 Rule modes may inherit the policy mode or override it with audit/enforce. A matching
 enforced deny wins over audited denies and allows, independent of rule order.
 With one policy, the default applies only when no rule matches; off policies cannot
-contain overrides. With several policies, when the only matching rules are audit denies, each policy
-without a matching rule still applies its default deny. So an audit deny in one
-policy never turns off another policy's enforced default deny. A matching allow
-from any policy still beats another policy's default deny.
+contain overrides. With several policies, only an enforced allow lifts another policy's
+default deny. Each policy without a matching rule still applies its default deny
+when no enforced rule matched: an audit deny or an audit allow in one policy never
+turns off another policy's default deny, it only reports. So an enforced default
+deny still blocks, and an audit default deny is still reported as a would-deny. An
+enforced allow from any policy still beats another policy's default deny.
 Unsupported predicates, duplicate selectors, oversized input or excess rules fail before loading.
 
 Paths refer to resolved executable destinations. Check `readlink -f /usr/bin/sh`

@@ -223,6 +223,52 @@ or relative `HOST_ROOT`, `openat2` unavailable) counts as present and is
 reported, so provisioning is refused `fleet-managed` and the designated read
 fails rather than reporting "both".
 
+## Read-only inspection (a node-agent without the fence)
+
+A node-agent that runs without the fence (for example with the fence turned
+off after an uninstall) must not report a node as Ready while a graph may
+still deny exec, but a retired tombstone denies nothing. `InspectNodeGraph`
+(tag `fence_retirement_helper`; the provisioner tag is not needed) tells the
+two apart without changing anything:
+
+| Result | When |
+|---|---|
+| `NodeGraphAbsent` | The parent below bpffs is missing, or holds no `fence-*` entry. |
+| `NodeGraphRetired` | The only `fence-*` entry is the enrolled graph, it passes the designated start's identity checks for this binary's `Object()` and this boot, and its state is retired. |
+| `NodeGraphArmed` | The same checks pass and the state is not retired (never registered, live, or armed): it may deny exec. |
+| `NodeGraphUnknown` (with an error) | Anything else: a pending `_tmp` set, a legacy or foreign `fence-*` entry, another object's or boot's graph, a missing or extra pin, a missing parent whose nearest existing ancestor is not bpffs, or a graph that changed during the read. |
+
+It never creates the parent or a pin, never writes a map (the manifest and
+map pins are opened `BPF_F_RDONLY`; link pins are opened read-write only
+because the kernel refuses read-only link descriptors, and they are only
+inspected and closed), and takes no lock. The parent's flock is exclusive and
+the provisioner and the retirement refuse when it is held, so even a short
+hold here could make them fail. Instead it reads without the lock, then
+checks again that the directory it read is still the published one and still
+the only `fence-*` entry. Retirement is terminal (no writer replaces the
+retired state, and a new graph is published only after the retired one is
+reclaimed), so a graph that was retired when read and is still the only
+published entry afterwards was retired throughout. A kernel test reclaims
+the graph between the read and the recheck (with and without publishing a
+fresh one) and gets `NodeGraphUnknown`.
+
+Two limits for callers:
+
+- `NodeGraphAbsent` is not rechecked and trusts the view: the caller must
+  make sure `EnrolledGraphRoot`'s bpffs is the host's. node-agent's dormant
+  agent checks that the container's `/sys/fs/bpf` is the host bpffs (same
+  device) and that its fence parent is the host's own directory (same
+  device and inode) before it relies on the result.
+- The identity checks use this binary's `Object()`. A tombstone left by
+  another fence ELF (an older or newer image, another object digest) reads
+  `NodeGraphUnknown`, not `NodeGraphRetired`, until the node reboots (or
+  until an agent with that object reclaims it).
+- While an inspection runs it holds the graph's link descriptors, and a held
+  link stays attached even after its pin is removed. A reclaim that runs
+  during the inspection therefore leaves the old programs attached until the
+  inspection closes them, which is a matter of milliseconds. They deny
+  nothing in a retired graph, and the reclaim itself still succeeds.
+
 ## Emergency removal (break-glass)
 
 This is a manual action on one node. It is not an API. Nothing in this

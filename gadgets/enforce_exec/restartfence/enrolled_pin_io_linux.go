@@ -45,6 +45,13 @@ func prepareFenceInput(object []byte) (fenceInput, error) {
 // ENOENT locating the directory itself means absent; errors in a present
 // graph (including a missing expected pin) never permit fresh creation.
 func openPublishedFence(parent *os.File, root string, input fenceInput, profile pinProfile) (*pinnedFence, bool, error) {
+	return openPublishedFenceMode(parent, root, input, profile, nil)
+}
+
+// openPublishedFenceMode is openPublishedFence with the map open options of
+// reopenFencePinsMode. It performs the same checks; only the access mode of
+// the map descriptors differs.
+func openPublishedFenceMode(parent *os.File, root string, input fenceInput, profile pinProfile, mapOpts *ebpf.LoadPinOptions) (*pinnedFence, bool, error) {
 	fd, err := unix.Openat(int(parent.Fd()), profile.directory(), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return nil, false, nil
@@ -56,7 +63,7 @@ func openPublishedFence(parent *os.File, root string, input fenceInput, profile 
 	if err := validateFenceDirectory(fd, true); err != nil {
 		return nil, true, errors.Join(err, dir.Close())
 	}
-	p, err := reopenFencePinsForProfile(dir, input.spec, input.bootID, hex.EncodeToString(input.object[:]), profile)
+	p, err := reopenFencePinsMode(dir, input.spec, input.bootID, hex.EncodeToString(input.object[:]), profile, mapOpts)
 	return p, true, err
 }
 
