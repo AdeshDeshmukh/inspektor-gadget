@@ -65,6 +65,14 @@ import (
 // collectionLoadMu serializes ebpf.NewCollectionWithOptions across gadgets.
 var collectionLoadMu sync.Mutex
 
+// newCollectionSerialized loads a collection under collectionLoadMu. The
+// deferred unlock keeps the lock usable if the load panics.
+func newCollectionSerialized(spec *ebpf.CollectionSpec, opts ebpf.CollectionOptions) (*ebpf.Collection, error) {
+	collectionLoadMu.Lock()
+	defer collectionLoadMu.Unlock()
+	return ebpf.NewCollectionWithOptions(spec, opts)
+}
+
 const (
 	eBPFObjectMediaType = "application/vnd.gadget.ebpf.program.v1+binary"
 
@@ -1009,12 +1017,10 @@ func (i *ebpfInstance) Start(gadgetCtx operators.GadgetContext) error {
 	if err := i.validateNativeResources(gadgetCtx); err != nil {
 		return fmt.Errorf("validating native resources before loading: %w", err)
 	}
-	// SUB-10454: gadgets that load in parallel share one btf.Cache. cilium/ebpf
-	// races on it (btf/unmarshal.go d.base.inflateType) and the process dies
-	// with "fatal error: concurrent map writes". Load collections one at a time.
-	collectionLoadMu.Lock()
-	collection, err := ebpf.NewCollectionWithOptions(i.collectionSpec, opts)
-	collectionLoadMu.Unlock()
+	// Gadgets that load in parallel share one btf.Cache. cilium/ebpf races on
+	// it (btf/unmarshal.go d.base.inflateType) and the process dies with
+	// "fatal error: concurrent map writes". Load collections one at a time.
+	collection, err := newCollectionSerialized(i.collectionSpec, opts)
 	if err != nil {
 		var verifierErr *ebpf.VerifierError
 		if errors.As(err, &verifierErr) {
