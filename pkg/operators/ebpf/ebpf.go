@@ -62,6 +62,9 @@ import (
 	ebpfutils "github.com/inspektor-gadget/inspektor-gadget/pkg/utils/ebpf"
 )
 
+// collectionLoadMu serializes ebpf.NewCollectionWithOptions across gadgets.
+var collectionLoadMu sync.Mutex
+
 const (
 	eBPFObjectMediaType = "application/vnd.gadget.ebpf.program.v1+binary"
 
@@ -1006,7 +1009,12 @@ func (i *ebpfInstance) Start(gadgetCtx operators.GadgetContext) error {
 	if err := i.validateNativeResources(gadgetCtx); err != nil {
 		return fmt.Errorf("validating native resources before loading: %w", err)
 	}
+	// SUB-10454: gadgets that load in parallel share one btf.Cache. cilium/ebpf
+	// races on it (btf/unmarshal.go d.base.inflateType) and the process dies
+	// with "fatal error: concurrent map writes". Load collections one at a time.
+	collectionLoadMu.Lock()
 	collection, err := ebpf.NewCollectionWithOptions(i.collectionSpec, opts)
+	collectionLoadMu.Unlock()
 	if err != nil {
 		var verifierErr *ebpf.VerifierError
 		if errors.As(err, &verifierErr) {
