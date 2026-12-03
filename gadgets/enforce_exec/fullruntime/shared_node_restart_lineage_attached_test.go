@@ -6,14 +6,17 @@
 package fullruntime
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,6 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/inspektor-gadget/inspektor-gadget/gadgets/enforce_exec/fullpolicy"
+	gadgetcontext "github.com/inspektor-gadget/inspektor-gadget/pkg/gadget-context"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/operators"
 )
 
@@ -117,6 +121,131 @@ func sharedRestartTaskStates(t *testing.T, path string) []string {
 	return out
 }
 
+// sharedRestartGoInitThreads is how many extra OS threads the Go init
+// helper holds (each goroutine locked to its own thread).
+const sharedRestartGoInitThreads = 4
+
+// TestSharedRestartGoInitHelper is the multi-threaded init of the
+// threaded-init case (the common Go/Java shape): it locks
+// sharedRestartGoInitThreads goroutines to their own OS threads for its
+// whole life, then runs the commands it reads from stdin like
+// sharedPipeInitScript (/bin/sh -c line, then "@@done <status>"). A child
+// writes straight to the helper's stdout (no copy goroutine), so an idle
+// helper creates no thread. It runs only when re-executed with
+// IG_SHARED_RESTART_HELPER=threads.
+func TestSharedRestartGoInitHelper(t *testing.T) {
+	if os.Getenv("IG_SHARED_RESTART_HELPER") != "threads" {
+		t.Skip("helper process only")
+	}
+	hold := make(chan struct{})
+	for range sharedRestartGoInitThreads {
+		locked := make(chan struct{})
+		go func() {
+			runtime.LockOSThread() // never unlocked: the thread lives as long as the helper
+			close(locked)
+			<-hold
+		}()
+		<-locked
+	}
+	in := bufio.NewScanner(os.Stdin)
+	for in.Scan() {
+		cmd := exec.Command("/bin/sh", "-c", in.Text())
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			code = -1
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				code = exit.ExitCode()
+			}
+		}
+		fmt.Fprintf(os.Stdout, "@@done %d\n", code)
+	}
+}
+
+// startSharedRestartGoInit starts TestSharedRestartGoInitHelper as a
+// container-like init in cgroup (cloned into it, own mount namespace) and
+// returns it once its thread count is stable (sharedRestartStableThreads).
+func startSharedRestartGoInit(t *testing.T, cgroup string) *sharedPipeInit {
+	t.Helper()
+	dir, err := os.Open(cgroup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSharedRestartGoInitHelper$", "-test.count=1", "-test.timeout=0")
+	cmd.Env = append(os.Environ(), "IG_SHARED_RESTART_HELPER=threads")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Unshareflags: syscall.CLONE_NEWNS, UseCgroupFD: true, CgroupFD: int(dir.Fd())}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start the Go init helper in %s: %v", cgroup, err)
+	}
+	t.Cleanup(func() { _ = in.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	var st unix.Stat_t
+	if err := unix.Stat(cgroup, &st); err != nil {
+		t.Fatal(err)
+	}
+	sharedRestartStableThreads(t, cgroup)
+	return &sharedPipeInit{cmd: cmd, in: in, out: bufio.NewReader(out), path: cgroup, ino: st.Ino}
+}
+
+// sharedRestartStableThreads waits until the thread count of cgroup has not
+// changed for one second and returns it, so no thread is created or ends
+// during the next adoption (the Go runtime can add a thread while the init
+// runs a command).
+func sharedRestartStableThreads(t *testing.T, cgroup string) int {
+	t.Helper()
+	last, since := -1, time.Now()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		n := sharedRestartThreads(t, cgroup)
+		if n != last {
+			last, since = n, time.Now()
+		} else if time.Since(since) >= time.Second {
+			return n
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: thread count not stable for 1 s (last %d)", cgroup, n)
+		}
+	}
+}
+
+// sharedRestartThreads is the number of tasks (threads) in cgroup.
+func sharedRestartThreads(t *testing.T, cgroup string) int {
+	t.Helper()
+	threads, err := os.ReadFile(filepath.Join(cgroup, "cgroup.threads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(strings.Fields(string(threads)))
+}
+
+// sharedRestartRequireAdopted is sharedM4RequireAdopted for an init of
+// tasks threads: the finished adoption adopted and iterated every one.
+func sharedRestartRequireAdopted(t *testing.T, gc *gadgetcontext.GadgetContext, slot uint32, tasks int) {
+	t.Helper()
+	value, _ := gc.GetVar(operators.MapPrefix + "opaque_real_adopt_state")
+	m, _ := value.(*ebpf.Map)
+	if m == nil {
+		t.Fatal("opaque_real_adopt_state not published")
+	}
+	raw, err := m.LookupBytes(slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := decodeSharedProductAdoptState(raw)
+	if err != nil || int(st.Adopted) != tasks || st.Iterated != st.Adopted || st.Adopting != 0 {
+		t.Fatalf("slot %d adoption state %+v %v: want adopted == iterated == %d, finished", slot, st, err, tasks)
+	}
+}
+
 // TestSharedNodeRestartLineageAttached (SUB-10297, investigation): ENTRY is
 // inferred from a task without a TASK on an OWNED route. This shows what a
 // node restart does to the tasks of a container that keeps running: node 1
@@ -127,6 +256,10 @@ func sharedRestartTaskStates(t *testing.T, path string) []string {
 //     adoption adopts every task of the cgroup (each gets a TASK), and the
 //     init's later forks and execs are owned attempts, never ENTRY. A host
 //     task that joins the cgroup is ENTRY (control).
+//   - threaded-init: the same with a multi-threaded init (a Go init with
+//     sharedRestartGoInitThreads extra OS threads, the common Go/Java
+//     shape): node 2 adopts every thread (one TASK each), and the init's
+//     later forks and execs are owned, never ENTRY.
 //   - children: the init started a long-lived child P under node 1, and a
 //     second one, Q, while no node ran. Node 2's adoption is refused
 //     (AdoptionIdentity: every task of the cgroup must be a thread of the
@@ -168,11 +301,15 @@ func TestSharedNodeRestartLineageAttached(t *testing.T) {
 		return h
 	}
 	for _, tc := range []struct {
-		mode     fullpolicy.Mode
-		children bool
-	}{{fullpolicy.Enforce, false}, {fullpolicy.Audit, false}, {fullpolicy.Enforce, true}, {fullpolicy.Audit, true}} {
+		mode  fullpolicy.Mode
+		shape string
+	}{
+		{fullpolicy.Enforce, "init-only"}, {fullpolicy.Audit, "init-only"},
+		{fullpolicy.Enforce, "threaded-init"}, {fullpolicy.Audit, "threaded-init"},
+		{fullpolicy.Enforce, "children"}, {fullpolicy.Audit, "children"},
+	} {
 		name := map[fullpolicy.Mode]string{fullpolicy.Enforce: "strict", fullpolicy.Audit: "audit"}[tc.mode]
-		shape := map[bool]string{false: "init-only", true: "children"}[tc.children]
+		shape, children := tc.shape, tc.shape == "children"
 		t.Run(name+"/"+shape, func(t *testing.T) {
 			env := &sharedM4Env{t: t, root: root}
 			path := env.cgroup("restart-" + name + "-" + shape)
@@ -182,7 +319,12 @@ func TestSharedNodeRestartLineageAttached(t *testing.T) {
 				t.Fatal(err)
 			}
 			p, q := newSharedRestartServer(t, base, "p"), newSharedRestartServer(t, base, "q")
-			init := startSharedPipeInitShell(t, path, "ig15-g019-m4-restart-init", "/bin/bash")
+			var init *sharedPipeInit
+			if shape == "threaded-init" {
+				init = startSharedRestartGoInit(t, path)
+			} else {
+				init = startSharedPipeInitShell(t, path, "ig15-g019-m4-restart-init", "/bin/bash")
+			}
 			policy := SharedBindingPolicy{Source: sharedM4Policy("restart-"+name, "1", tc.mode, fullpolicy.Deny), Container: "restart"}
 			bind := func(node *NodeEnforcer, ctx context.Context) *BindingSession {
 				s, err := node.Bind(ctx, SharedBindingConfig{CgroupID: init.ino, InitHostPID: uint32(init.cmd.Process.Pid), Acquire: init.acquire})
@@ -192,17 +334,33 @@ func TestSharedNodeRestartLineageAttached(t *testing.T) {
 				return s
 			}
 
+			// Empty the cgroup before a node stops (a latched Strict route
+			// is held until its cgroup is empty). Registered again after
+			// each node's own cleanup, so it runs first (cleanups run last
+			// in, first out); a Fatalf at any step leaks neither.
+			emptyCgroup := func() { init.stop(); sharedM4KillCgroup(path); env.waitEmpty(path) }
+
 			// Node 1: adopt the init; its births are owned.
 			node1, gc1, ctx1 := startSharedCandidateNode(t, object, "IG_SHARED_M4_HANDLER_SYMBOL", nil, configure)
+			node1Stopped := false
+			t.Cleanup(func() {
+				if !node1Stopped {
+					if err := node1.StopNode(context.WithoutCancel(ctx1)); err != nil {
+						t.Errorf("node 1 StopNode (cleanup): %v", err)
+					}
+				}
+			})
+			t.Cleanup(emptyCgroup)
 			s1 := bind(node1, ctx1)
+			initTasks := sharedRestartStableThreads(t, path)
 			if _, err := s1.Publish(ctx1, policy); err != nil {
 				t.Fatalf("node 1 publish (adoption): %v", err)
 			}
-			sharedM4RequireAdopted(t, gc1, s1.Inspect().RouteSlot)
+			sharedRestartRequireAdopted(t, gc1, s1.Inspect().RouteSlot, initTasks)
 			if out, code, err := init.run(ctx1, ten); err != nil || code != 0 {
 				t.Fatalf("node 1: init births %q %d %v", out, code, err)
 			}
-			if tc.children {
+			if children {
 				p.spawn(t, ctx1, init, script)
 				if n := p.do(t); n != 10 {
 					t.Fatalf("node 1: P ran %d of 10", n)
@@ -213,31 +371,33 @@ func TestSharedNodeRestartLineageAttached(t *testing.T) {
 			}
 
 			// Restart: node 1 stops and its maps die. Q is born with no node.
+			node1Stopped = true
 			if err := node1.StopNode(context.WithoutCancel(ctx1)); err != nil {
 				t.Fatalf("node 1 StopNode: %v", err)
 			}
-			if tc.children {
+			if children {
 				q.spawn(t, context.Background(), init, script)
 			}
-			threads, err := os.ReadFile(filepath.Join(path, "cgroup.threads"))
-			if err != nil {
-				t.Fatal(err)
+			tasks := sharedRestartStableThreads(t, path)
+			switch {
+			case shape == "init-only" && (initTasks != 1 || tasks != 1):
+				t.Fatalf("init-only: %d tasks at node 1, %d at node 2, want 1", initTasks, tasks)
+			case shape == "threaded-init" && tasks < sharedRestartGoInitThreads+2:
+				// The main thread, the locked threads and sysmon at least.
+				t.Fatalf("threaded init: %d tasks in the cgroup, want at least %d", tasks, sharedRestartGoInitThreads+2)
 			}
-			tasks := len(strings.Fields(string(threads)))
 
 			// Node 2: bind the running init again and publish.
 			node2, gc2, ctx2 := startSharedCandidateNode(t, object, "IG_SHARED_M4_HANDLER_SYMBOL", nil, configure)
-			defer func() {
+			t.Cleanup(func() {
 				if err := node2.StopNode(context.WithoutCancel(ctx2)); err != nil {
 					t.Errorf("node 2 StopNode: %v", err)
 				}
-			}()
-			// Empty the cgroup before node 2 stops (a latched Strict route
-			// is held until its cgroup is empty).
-			defer func() { init.stop(); sharedM4KillCgroup(path); env.waitEmpty(path) }()
+			})
+			t.Cleanup(emptyCgroup)
 			s2 := bind(node2, ctx2)
-			_, err = s2.Publish(ctx2, policy)
-			if tc.children {
+			_, err := s2.Publish(ctx2, policy)
+			if children {
 				var refused *ErrSharedAdoptionRefused
 				if !errors.As(err, &refused) || refused.Reason != AdoptionRefusedIdentity || refused.Audit != (tc.mode == fullpolicy.Audit) {
 					t.Fatalf("node 2 publish with %d tasks (init, P, Q): %v, want an %s AdoptionIdentity refusal", tasks, err, name)
@@ -265,7 +425,7 @@ func TestSharedNodeRestartLineageAttached(t *testing.T) {
 			if keysMap == nil {
 				t.Fatal("se_opaque_keys not published")
 			}
-			sharedM4RequireAdopted(t, gc2, s2.Inspect().RouteSlot)
+			sharedRestartRequireAdopted(t, gc2, s2.Inspect().RouteSlot, tasks)
 			var keys int
 			var physical, locator uint64
 			for it := keysMap.Iterate(); it.Next(&physical, &locator); {
