@@ -19,7 +19,11 @@ sections as `AdmitKernel`):
   AL2023 6.12 and 6.18), with the product object of that architecture;
 - on arm64, a release of 6.0 or newer (check `min-release`): arm64 BPF
   trampolines, which BPF LSM needs, start at 6.0, so an older arm64 kernel
-  with `lsm=bpf` is refused here instead of failing at load;
+  with `lsm=bpf` is refused here instead of failing at load. 6.0 is only the
+  first cut, not the product's real floor: the product also needs the
+  `userns_create` LSM hook (6.1) and the kfuncs `bpf_path_d_path` and
+  `bpf_get_task_exe_file` (6.12), so a 6.0–6.11 kernel passes this check
+  and still fails at load, on either architecture;
 - a readable identity: the vmlinux BTF sha256 (lowercase hex), a non-empty
   release and a lowercase-hex GNU build-id from `/sys/kernel/notes`. The
   identity is reported for status and logs; it is never matched against a

@@ -45,6 +45,7 @@ TAG=kernel B=$(cd -- "$1" && pwd) OUT=$2
 # The bundle's architecture (host.sh build writes bundle/arch); an explicit
 # PRODUCT_LOAD_ARCH must agree with it.
 BUNDLE_ARCH=$(cat "$B/arch" 2>/dev/null) || die "no arch in the bundle"
+[[ -n $BUNDLE_ARCH ]] || die "empty arch in the bundle"
 [[ -z ${PRODUCT_LOAD_ARCH:-} || $PRODUCT_LOAD_ARCH == "$BUNDLE_ARCH" ]] ||
 	die "PRODUCT_LOAD_ARCH=$PRODUCT_LOAD_ARCH, bundle is $BUNDLE_ARCH"
 PRODUCT_LOAD_ARCH=$BUNDLE_ARCH
