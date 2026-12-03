@@ -120,7 +120,7 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 	d := Decision{Action: Allow, Mode: Audit, SetRoles: map[string]string{}, AuditUnknown: map[string]bool{}, UncertainRoles: map[string]bool{}, RoleWrites: map[string]bool{}}
 	var evaluationError error
 	uncertainDeny, uncertainAllow := false, false
-	matched, allowMatched := false, false
+	matched := false
 	policyMatched := make([]bool, len(p.policies))
 	allowMode, denyMode := Audit, Audit
 	for pi, policy := range p.policies {
@@ -185,7 +185,6 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 					d.Block = true
 				}
 			} else {
-				allowMatched = true
 				if mode == Enforce {
 					allowMode = Enforce
 				}
@@ -209,8 +208,8 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 		}
 	}
 	// When the merged rule union has no match, all defaults merge strictly. A
-	// default deny in one policy cannot shadow another's allow. Rule 5 below
-	// covers the case where the only matching rules are audit denies.
+	// default deny in one policy cannot shadow another's allow. Rules 4 and 5 below
+	// cover the case where no enforced rule matched.
 	if !matched {
 		winner := Allow
 		for _, policy := range p.policies {
@@ -250,24 +249,28 @@ func (p *Program) evaluate(f Facts, metadata *ReferenceMetadata) (Decision, erro
 			slices.Sort(metadata.DefaultOrigins)
 		}
 	}
-	// Merge contract rule 5: when the only matching rules are audit denies, they
-	// do not lift another policy's default deny. Each policy without a matching
-	// rule applies its default deny; a policy's own matching rule still replaces
-	// its own default, and any matching allow still beats a foreign default.
-	if matched && !allowMatched && denyMode == Audit {
+	// Merge contract rules 4 and 5. Each policy without a matching rule still
+	// applies its default deny when no enforced rule decided the exec:
+	//   - rule 5: audit denies lift no default deny;
+	//   - rule 4: only an enforced allow lifts another policy's default deny.
+	//     An audit allow only reports, so an audit default deny stays a
+	//     would-deny.
+	// A policy's own matching rule still replaces its own default.
+	if matched && allowMode != Enforce && denyMode == Audit {
 		origins := map[string]bool{}
 		for pi, policy := range p.policies {
 			ps := policy.source
 			if policyMatched[pi] || ps.Default != Deny {
 				continue
 			}
-			if ps.DefaultOriginPresent || ps.DefaultOrigin != "" {
-				origins[ps.DefaultOrigin] = true
-			}
 			mode := ps.DefaultMode
 			if mode == "" {
 				mode = ps.Mode
 			}
+			if ps.DefaultOriginPresent || ps.DefaultOrigin != "" {
+				origins[ps.DefaultOrigin] = true
+			}
+			d.Action = Deny
 			if mode == Enforce {
 				denyMode = Enforce
 				d.Block = true
