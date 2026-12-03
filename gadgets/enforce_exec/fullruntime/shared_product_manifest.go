@@ -15,14 +15,14 @@ package fullruntime
 // map and program name sets of the shared product object, generated from
 // the product objects of every architecture (the name sets are identical
 // across architectures) with sha256:
-//   - amd64 45c093eb91a3b676fa27666db309c2e67beb76c4f2cc3a3f1628e3fd5e6d4441
-//   - amd64 63a5dc3d342afafacca95ffab5519685e7777b2dc7f28e4df47df042bfc38b86
-//   - amd64 869e94fba6b6e936c12c2c88a567bfb1f541d3d6af6e23dd9fa560966397419e
-//   - amd64 8e1967981f22d8f93810a4330255db275b34738c6b72c78dcf4cd68e1f57a0e8
-//   - arm64 1192ec8fb3097e9604829c381a7aa45d1ea88bbb2d1d3bbeaed4cecad493896b
-//   - arm64 2875605eb2b652b5f303f80d4c0ee8a56b3761b42e54ee932ebf91f627a1828a
-//   - arm64 4585add552a74fff8aef89afee3b19341800381094d9e291e2319940af9f6dbd
-//   - arm64 592fa609ae936a9db018bd9a38abaeb1d887ccc40270128ad1c2a20387010a02
+//   - amd64 31d2aeb2c7b650b9c298a4e5e3274567100f3f01fd56318a2445688c551aa23d
+//   - amd64 537036dc3ecc24ed6b5c1302287d620249ce8d8a43ae618b9b085c5a3b33a5ac
+//   - amd64 7b5a44788c9583e747ca5713f2537eec1b4d51260f3ac0d367ed2cea8f6bbfb8
+//   - amd64 e84dc0c9ccf16bd1db5094425090aafcfd09ee494465d7a6fb3bdeded79779c4
+//   - arm64 04a68812e3499cbfe8859bb85a8a681e8d8641dd923d2de67322b5a35fc70504
+//   - arm64 766e023b546d24de323e49017f0cbb2f7a257236fcac02f7037c8fc272025d27
+//   - arm64 771913596d21e1da0b6b88453a1febf6771f1386b183b55d8b594a3942115c05
+//   - arm64 9260975c54422d4b2d5a26f50f991eb08bd95baa843b7da033c168b96bc037e7
 //
 // Product admission refuses any other name set (validateSharedProductManifest).
 var sharedProductManifestMaps = []string{
