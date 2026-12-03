@@ -9,6 +9,9 @@
 # fullruntime/testdata/shared_product_objects.tsv (sharedProductObjects).
 #
 # Usage: build-product.sh [--check] [OUTDIR]     (default OUTDIR: a temp dir)
+#   ENFORCE_EXEC_PRODUCT_ARCH  amd64 (default) or arm64: the target of the
+#           objects, its CO-RE header and its pins. The BPF bytecode does not
+#           depend on the build host, so both are built on the same runner.
 #   CLANG   the compiler (default clang-21). It must be the Debian package
 #           clang-21 1:21.1.8-3~bpo13+2: its version string is in the
 #           object (DW_AT_producer), so any other build changes the bytes.
@@ -24,10 +27,13 @@
 # objects only; the diagnostic twins and the negative builds of that build
 # are not reproduced here.
 #
-# The CO-RE header (testdata/core-vmlinux/vmlinux.h.xz) is
-# `bpftool btf dump file <BTF> format c` of a 6.18 kernel BTF; only its
-# types are used, every access is relocated at load. The sha256 of the
-# decompressed header is checked below.
+# The CO-RE header (testdata/core-vmlinux/vmlinux.h.xz for amd64,
+# vmlinux-arm64.h.xz for arm64) is `bpftool btf dump file <BTF> format c` of a
+# 6.18 kernel BTF of that architecture (arm64: AL2023 6.18.62-127.181, BTF
+# sha256 3eec36a8d3ef1714e6d67b258731f64f3bda3970aa4ad7357c37dc5f4ec9060c);
+# only its types are used, every access is relocated at load. The sha256 of
+# the decompressed header is checked below. bpftool v7.8.1 (the product-load
+# bpftool) dumps the arm64 header, kfunc prototypes included.
 set -euo pipefail
 
 # Refuse to run on a host: the build creates the neutral directories below.
@@ -86,10 +92,21 @@ if [[ $libbpf != "$LIBBPF_VERSION" ]]; then
 	exit 1
 fi
 
-# The one header of every object. Its directory under CANON_BTF (6.18) is
-# part of the object bytes (DWARF), so it stays fixed.
-HEADER_KERNEL=6.18
-HEADER_SHA256=a6b003369e04fe8b0382f2704e64e0c0f71c211dd54a5b160f60de21bd00a4e2
+# The one header of every object of an architecture. Its directory under
+# CANON_BTF (6.18 for amd64, 6.18-arm64) is part of the object bytes (DWARF),
+# so it stays fixed.
+arch=${ENFORCE_EXEC_PRODUCT_ARCH:-amd64}
+case $arch in
+amd64)
+	HEADER_KERNEL=6.18 HEADER_FILE=vmlinux.h.xz TARGET_ARCH=x86
+	HEADER_SHA256=a6b003369e04fe8b0382f2704e64e0c0f71c211dd54a5b160f60de21bd00a4e2
+	;;
+arm64)
+	HEADER_KERNEL=6.18-arm64 HEADER_FILE=vmlinux-arm64.h.xz TARGET_ARCH=arm64
+	HEADER_SHA256=907512622dc4885f51526d070c815c38279277233df73cb45b7ce47ef81941ae
+	;;
+*) echo "ENFORCE_EXEC_PRODUCT_ARCH=$arch: want amd64 or arm64" >&2; exit 2 ;;
+esac
 
 P=-DENFORCE_EXEC_POOL_OPAQUE_
 # compile-pkg.sh: the product base (no REAL_RECOVERY, PRCTL_ARM or
@@ -148,7 +165,7 @@ fi
 cd -- "$CANON_REPO"
 fail=0
 kernel=$HEADER_KERNEL
-header=$testdata/core-vmlinux/vmlinux.h.xz
+header=$testdata/core-vmlinux/$HEADER_FILE
 got=$(xz -dc -- "$header" | sha256sum | cut -d' ' -f1)
 [[ $got == "$HEADER_SHA256" ]] || { echo "$header decompresses to sha256 $got, want $HEADER_SHA256" >&2; exit 1; }
 if [[ ! -e $CANON_BTF/$kernel/vmlinux.h ]]; then
@@ -160,12 +177,12 @@ for profile in "${PROFILES[@]}"; do
 	read -r name task work <<<"$profile"
 	want=
 	if [[ $check == 1 ]]; then
-		want=$(awk -F'\t' -v n="$name" '$1 == n { print $2 }' "$pins")
-		[[ -n $want ]] || { echo "no pin for $name in $pins" >&2; exit 1; }
+		want=$(awk -F'\t' -v n="$name" -v a="$arch" '$1 == n && $2 == a { print $3 }' "$pins")
+		[[ -n $want ]] || { echo "no $arch pin for $name in $pins" >&2; exit 1; }
 	fi
 	obj=$out/$name.bpf.o
 	# shellcheck disable=SC2046 # q prints separate flags
-	"$clang" -target bpf -O2 -g -D__TARGET_ARCH_x86 \
+	"$clang" -target bpf -O2 -g -D"__TARGET_ARCH_$TARGET_ARCH" \
 		"${BASE[@]}" "${PKG[@]}" $(q "$task" "$work") \
 		-Wno-missing-declarations -I "$CANON_BTF/$kernel" -I "$CANON_REPO/include" -I "$CANON_REPO/gadgets/enforce_exec/full" \
 		-I "$CANON_REPO/gadgets/enforce_exec/fullpolicy/bpf" \
@@ -187,9 +204,9 @@ for profile in "${PROFILES[@]}"; do
 	if [[ $check == 0 ]]; then
 		echo "$sum  $obj"
 	elif [[ $sum == "$want" ]]; then
-		echo "OK   $name $sum"
+		echo "OK   $name $arch $sum"
 	else
-		echo "FAIL $name $sum, pinned $want"
+		echo "FAIL $name $arch $sum, pinned $want"
 		fail=1
 	fi
 done

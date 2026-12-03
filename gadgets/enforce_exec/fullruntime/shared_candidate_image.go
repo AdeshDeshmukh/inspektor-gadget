@@ -76,6 +76,13 @@ func BuildSharedCandidateImage(ctx context.Context, store oras.Target, elf []byt
 // SharedCandidateImage, so one store can hold several images (the product
 // layout of every profile). It returns ref.
 func BuildSharedCandidateImageRef(ctx context.Context, store oras.Target, elf []byte, kernel KernelMatrixEntry, ref string) (string, error) {
+	return buildSharedCandidateImageRef(ctx, store, elf, kernel, ref, runtime.GOARCH)
+}
+
+// buildSharedCandidateImageRef is BuildSharedCandidateImageRef for the
+// platform arch: the product-load layout builder packages another
+// architecture's objects on the build host.
+func buildSharedCandidateImageRef(ctx context.Context, store oras.Target, elf []byte, kernel KernelMatrixEntry, ref, arch string) (string, error) {
 	if store == nil {
 		return "", fmt.Errorf("missing image store")
 	}
@@ -86,7 +93,7 @@ func BuildSharedCandidateImageRef(ctx context.Context, store oras.Target, elf []
 	if err != nil {
 		return "", err
 	}
-	_, top, err := pushSharedImage(ctx, store, elf, metadata, runtime.GOARCH)
+	_, top, err := pushSharedImage(ctx, store, elf, metadata, arch)
 	if err != nil {
 		return "", err
 	}

@@ -1783,7 +1783,10 @@ int opaque_real_adopt_finish(struct opaque_real_adopt_request *r)
 	}
 	/* H1: record the anchor before the adopting word clears (no claim
 	 * of this binding is evaluated earlier); scope last, so an exec
-	 * reader never takes a half-written record for this binding. */
+	 * reader never takes a half-written record for this binding. The
+	 * fences order scope=0, the fields and the new scope on weakly
+	 * ordered CPUs (se_order.h); a failed fence leaves scope 0 (the
+	 * anchor UNKNOWN) and fails the adoption. */
 	struct se_binding_root *root =
 		bpf_map_lookup_elem(&se_binding_roots, &slot);
 	if (!root) {
@@ -1791,7 +1794,10 @@ int opaque_real_adopt_finish(struct opaque_real_adopt_request *r)
 		return OPAQUE_REAL_CMD_INVARIANT;
 	}
 	root->scope = 0;
-	asm volatile("" ::: "memory");
+	if (SE_SMP_MB()) {
+		real_owner_adopt_fail(state);
+		return OPAQUE_REAL_CMD_INVARIANT;
+	}
 	root->init_start = anchor.init_start;
 	root->root_ino = anchor.root_ino;
 	root->init_tgid = anchor.init_tgid;
@@ -1799,7 +1805,10 @@ int opaque_real_adopt_finish(struct opaque_real_adopt_request *r)
 	root->root_mnt_id = anchor.root_mnt_id;
 	root->root_dev = anchor.root_dev;
 	root->root_mismatches = 0;
-	asm volatile("" ::: "memory");
+	if (SE_SMP_MB()) {
+		real_owner_adopt_fail(state);
+		return OPAQUE_REAL_CMD_INVARIANT;
+	}
 	root->scope = state->scope;
 	bpf_spin_lock(&state->lock);
 	__u32 incarnation = state->incarnation;

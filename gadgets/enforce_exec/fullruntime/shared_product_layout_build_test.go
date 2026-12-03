@@ -37,7 +37,8 @@ import (
 // local/shared-product:pkg<N> (one CO-RE object per profile for every
 // kernel).
 //
-//   IG_ENFORCE_EXEC_PRODUCT_OBJECTS  the 4 objects build-product.sh writes,
+//   IG_ENFORCE_EXEC_PRODUCT_OBJECTS  the 4 objects build-product.sh writes
+//                                    for the running architecture,
 //                                    g19pkg<N>.bpf.o, comma or white-space
 //                                    separated
 //   IG_SHARED_PRODUCT_NEG_OBJECTS    optional: objects that are NOT product
@@ -67,10 +68,26 @@ func sharedProductLayoutRef(profile string) string {
 	return "local/shared-product:pkg" + profile
 }
 
+// sharedProductLayoutArch is the architecture of the layout: the running
+// one, or IG_SHARED_PRODUCT_LAYOUT_ARCH (a product architecture) when the
+// product-load bundle for another architecture is built on this host.
+func sharedProductLayoutArch(t *testing.T) string {
+	t.Helper()
+	arch := os.Getenv("IG_SHARED_PRODUCT_LAYOUT_ARCH")
+	if arch == "" {
+		return sharedProductKernelProbes.arch()
+	}
+	if !slices.Contains(sharedProductArches, arch) {
+		t.Fatalf("IG_SHARED_PRODUCT_LAYOUT_ARCH=%q: want one of %v", arch, sharedProductArches)
+	}
+	return arch
+}
+
 // buildSharedProductLayout writes the layout of objects (path by profile)
 // into dir and returns its images, sorted by profile.
 func buildSharedProductLayout(t *testing.T, dir string, objects map[string]string, negatives []string) []sharedProductLayoutImage {
 	t.Helper()
+	arch := sharedProductLayoutArch(t)
 	store, err := orasoci.New(dir)
 	if err != nil {
 		t.Fatalf("OCI layout %s: %v", dir, err)
@@ -87,12 +104,12 @@ func buildSharedProductLayout(t *testing.T, dir string, objects map[string]strin
 		if !ok {
 			t.Fatalf("%s: unknown profile %s", path, profile)
 		}
-		// The object must be the product object of its own profile, not
-		// just any product object.
-		if want := sharedProductObjects["g19pkg"+profile]; digest != want {
-			t.Fatalf("%s: sha256 %s is not the product object of profile %s (%s)", path, digest, profile, want)
+		// The object must be the product object of its own profile and of
+		// the layout's architecture, not just any product object.
+		if want := sharedProductObjects[arch]["g19pkg"+profile]; digest != want {
+			t.Fatalf("%s: sha256 %s is not the %s product object of profile %s (%s)", path, digest, arch, profile, want)
 		}
-		ref, err := BuildSharedCandidateImageRef(t.Context(), store, elf, KernelMatrixEntry{Profile: p}, sharedProductLayoutRef(profile))
+		ref, err := buildSharedCandidateImageRef(t.Context(), store, elf, KernelMatrixEntry{Profile: p}, sharedProductLayoutRef(profile), arch)
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
@@ -108,12 +125,14 @@ func buildSharedProductLayout(t *testing.T, dir string, objects map[string]strin
 		}
 		sum := sha256.Sum256(elf)
 		digest := hex.EncodeToString(sum[:])
-		if sharedProductObject(digest) {
-			t.Fatalf("negative %s: sha256 %s is a product object of this release", path, digest)
+		for _, a := range sharedProductArches {
+			if slices.Contains(slices.Collect(maps.Values(sharedProductObjects[a])), digest) {
+				t.Fatalf("negative %s: sha256 %s is a %s product object of this release", path, digest, a)
+			}
 		}
 		p, _, _ := sharedProductProfileNamed("128")
 		name := strings.TrimSuffix(filepath.Base(path), ".bpf.o")
-		ref, err := BuildSharedCandidateImageRef(t.Context(), store, elf, KernelMatrixEntry{Profile: p}, "local/shared-product-neg:"+name)
+		ref, err := buildSharedCandidateImageRef(t.Context(), store, elf, KernelMatrixEntry{Profile: p}, "local/shared-product-neg:"+name, arch)
 		if err != nil {
 			t.Fatalf("negative %s: %v", path, err)
 		}

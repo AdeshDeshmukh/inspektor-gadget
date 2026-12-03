@@ -15,8 +15,8 @@ node runs (see [Shared engine: supported kernels](#shared-engine-supported-kerne
 `NodeEnforcer.Ready` depends on how the node was started:
 
 - **Product node** (`WithSharedNodeHost`, a build without the
-  `enforce_exec_shared_qualification` tag): `StartNode` admits every x86_64
-  kernel that passes the product kernel gate (`SharedProductKernel`: bpf
+  `enforce_exec_shared_qualification` tag): `StartNode` admits every amd64
+  and arm64 kernel that passes the product kernel gate (`SharedProductKernel`: bpf
   LSM, ftrace on, no livepatch, readable identity), with a product object of
   this release (see
   [Shared engine: supported kernels](#shared-engine-supported-kernels)), and
@@ -215,12 +215,15 @@ tools or their tests.
 
 ### Statement
 
-The shared engine (product node) admits every x86_64 kernel the same way,
+The shared engine (product node) admits every amd64 and arm64 kernel the
+same way,
 on its probes (`SharedProductKernel`, re-run by `StartNode` and at image
 instantiation): `bpf` in the active LSM list, `ftrace_enabled=1`, no
 livepatch (`TAINT_LIVEPATCH` clear), and a readable identity (a
 lowercase-hex vmlinux BTF sha256, a non-empty release, a lowercase-hex GNU
-build-id). Anything else is refused. No kernel build list takes part in the
+build-id). On arm64 the release must also be 6.0 or newer (check
+`min-release`): arm64 BPF trampolines, which BPF LSM needs, start at 6.0.
+Anything else is refused. No kernel build list takes part in the
 admission: the node reads the identity of every kernel (the BTF sha256 of
 `/sys/kernel/btf/vmlinux`, the GNU build-id from `/sys/kernel/notes` and the
 release from `uname -r`), refuses one it cannot read, and reports it (status
@@ -255,8 +258,9 @@ root can change the sysctl.
 kernel, and an `attach_to` override on any probe is refused. The loaded
 eBPF object's sha256 (recorded by the eBPF operator for native owners,
 `operators.NativeProgramDigestKey`) must be one of this release's product
-objects (`sharedProductObjects`, `testdata/shared_product_objects.tsv`), on
-every kernel alike; a rebuilt object with another digest is refused. Every
+objects of the running architecture (`sharedProductObjects`,
+`testdata/shared_product_objects.tsv`), on every kernel of it alike (an
+object of the other architecture is refused); a rebuilt object with another digest is refused. Every
 other kernel or image is refused at agent start (`StartNode`) with an error
 that wraps `ErrSharedNativeUnavailable` and names the reason.
 
@@ -308,7 +312,8 @@ Audit, unbound, and host tasks are never blocked.
 
 **One syscall-exit program.** `real_owner_capsule_terminal`
 (`tp_btf/sys_exit`) carries the ftrace witness and, for exec syscalls only
-(x86_64, ia32 and x32 `execve`/`execveat`), the failure terminal and the
+(amd64: x86_64, ia32 and x32 `execve`/`execveat`; arm64: arm64 and AArch32
+`execve`/`execveat`), the failure terminal and the
 capsule terminal (there were two `sys_exit` programs). Every syscall of every
 task on the node still pays for the syscall-tracepoint slow path that any
 `sys_exit` program enables.
@@ -317,8 +322,9 @@ task on the node still pays for the syscall-tracepoint slow path that any
 kernel: per-kernel builds had identical instructions after CO-RE relocation
 and differed only in unrelocated placeholders and in the BTF/DWARF copied
 from each kernel's `vmlinux.h`. `sharedProductObjects` (`kernel_matrix.go`,
-`testdata/shared_product_objects.tsv`) pins four sha256 per release
-(`g19pkg64/128/256/512`), for every kernel. The overlay `private_data`
+`testdata/shared_product_objects.tsv`) pins four sha256 per architecture
+and release (`g19pkg64/128/256/512` for amd64 and for arm64), for every
+kernel of that architecture. The overlay `private_data`
 layout is derived from the overlay BTF shape and relocated by the object
 (`struct ovl_file___se_image`), and `FMODE_BACKING`, a preprocessor constant
 that BTF does not carry and that changed inside the 6.12 stable series, is
@@ -342,28 +348,43 @@ always happen: it needs an address freed in the window to be reused before
 the node stops.
 
 **Rebuilding the pinned objects.** `bpf/build-product.sh`
-rebuilds the four product objects (`g19pkg64/128/256/512`; one CO-RE
-object per profile for every kernel) with the exact flag set of the
+rebuilds the four product objects of one architecture
+(`ENFORCE_EXEC_PRODUCT_ARCH=amd64`, the default, or `arm64`;
+`g19pkg64/128/256/512`; one CO-RE object per profile for every kernel) with the exact flag set of the
 qualification build plus `ENFORCE_EXEC_D1_LSM_ONLY` (at neutral paths, see
 below), and `--check` compares
-each sha256 with `testdata/shared_product_objects.tsv`. Build it in the pinned
-Debian trixie container: the CI job `test-enforce-exec-product-objects`
-does, and `make enforce-exec-product-objects` runs the same image and
-scripts with docker. `bpf/install-product-toolchain.sh` installs every
+each sha256 with that architecture's rows of
+`testdata/shared_product_objects.tsv`. The BPF bytecode does not depend on
+the build host, so both architectures are built on the same (amd64) runner.
+Build it in the pinned Debian trixie container: the CI job
+`test-enforce-exec-product-objects` does, for both architectures, and
+`make enforce-exec-product-objects` runs the same image and scripts with
+docker (objects in `enforce-exec-product-objects/amd64` and `/arm64`).
+After an intended change of the object bytes, `make enforce-exec-product-pins`
+(`bpf/rotate-product-pins.sh`) rotates every pin: it builds both
+architectures twice in the pinned image and requires identical bytes,
+replaces the object pins in the testdata, the Go tables and the image table
+under "Product images", regenerates
+`shared_product_manifest.go` (`internal/genproductmanifest`, which requires
+the same map and program name sets on both architectures), then the
+manifest and index pins, and checks the images again. `bpf/install-product-toolchain.sh` installs every
 package from one snapshot.debian.org timestamp, and checks the packages
 that decide the bytes against `bpf/product-toolchain-debs.sha256`:
 `clang-21` `1:21.1.8-3~bpo13+2` (its version string is in the object) and
 its libraries, and `libbpf-dev`/`libbpf1` `1:1.5.0-3` (the headers).
 `build-product.sh` refuses another Clang or libbpf-dev version. The one
-CO-RE `vmlinux.h` (a `bpftool btf dump` of a 6.18 kernel BTF; only its types
-are used, every access is relocated at load) is committed xz-compressed as
-`testdata/core-vmlinux/vmlinux.h.xz`; the decompressed sha256 is checked.
+CO-RE `vmlinux.h` of each architecture (a `bpftool btf dump` of a 6.18
+kernel BTF of that architecture; only its types are used, every access is
+relocated at load) is committed xz-compressed as
+`testdata/core-vmlinux/vmlinux.h.xz` (amd64) and `vmlinux-arm64.h.xz`
+(arm64, AL2023 6.18); the decompressed sha256 is checked.
 
 **Neutral build paths (pinset p1).** The objects carry, in DWARF and BTF,
 the absolute paths of the build (the BTF line text and FWD type order depend
 on them). The script therefore always compiles at fixed real directories it
 creates in the container, `/src/inspektor-gadget` (a copy of the BPF sources)
-and `/src/btf/6.18` (the header directory name is part of the object bytes), never at the checkout path, and refuses an object
+and `/src/btf/6.18` (amd64) or `/src/btf/6.18-arm64` (the header directory
+name is part of the object bytes), never at the checkout path, and refuses an object
 that embeds `/home/`, `/root/` or the checkout path. The objects are
 byte-identical from any checkout path (measured for stage 1: the pinned
 toolchain image and the CI image with `install-product-toolchain.sh`, at two
@@ -372,32 +393,43 @@ measured `-fdebug-prefix-map` build changed the FWD order of the objects.
 
 ### Product images
 
-Each pinned object is packaged into one product gadget image per profile, built in the default build by `BuildSharedProductImage`
-(`shared_product_oci.go`): an index holding exactly one `linux/amd64`
-manifest, whose config is the merged product metadata
-(`candidate/gadget.yaml`, the packaged attach declaration, the geometry
-annotations and the event ABI; stage 1 has no failure-frame attach target)
-and whose one layer is the object. Nothing time- or host-dependent is
-written (no annotations, no timestamps, the platform is fixed), so the
-digests are a function of the object and this source. The images are
+The two pinned objects of each profile (amd64 and arm64) are packaged into
+one product gadget image per profile, built in the default build by
+`BuildSharedProductImage` (`shared_product_oci.go`): an index holding
+exactly two manifests, `linux/amd64` then `linux/arm64`, each with the
+merged product metadata as config (`candidate/gadget.yaml`, the packaged
+attach declaration, the geometry annotations and the event ABI; stage 1 has
+no failure-frame attach target) and that architecture's object as its one
+layer. Nothing time- or host-dependent is written (no annotations, no
+timestamps, the platforms are fixed), so the digests are a function of the
+objects and this source; a manifest is built exactly as a single-platform
+one, so an unchanged object keeps its manifest digest. The images are
 **never pushed to a registry**: the node-agent image build rebuilds them from
 source into its `tracers.tar` and must reproduce the pinned digests. The same
-image runs on every kernel the product gate admits.
+image runs on every kernel the product gate admits, each pulling the
+manifest of its architecture.
 
-| Profile | Image (local reference) | Manifest digest | Index digest |
-|---|---|---|---|
-| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `sha256:5700879ff4dcb569265f14550bf4fe93c7f70c25d5397f61dfb2459a9460aa54` | `sha256:6d0d05e8c4618a8555f1726c3e6d69f5bd50e5462c30573dbf26a2c78d35ff14` |
-| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `sha256:a2b974aa14766b1bb49d281e51f058dcc7f287e7de2cf11f545be198835e25fa` | `sha256:57031c20e4ab39168c168651d84ede4e74cbec9de7218dae387f7c39bfcf0004` |
-| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `sha256:0712934734ccdd2237bd98306c0096d2843d7cbb6de42be6646faffd01d3df30` | `sha256:a314b57e4a67a8870f791e2f5db19b68adb695285df94698bc00761dfa7d004d` |
-| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `sha256:9c5309fecba0918fcc4fa0d2a6c429c49cab12ae3d6d14ab3abe6263f9fd8a8a` | `sha256:ae6df6a8149241f7d24fefb61ae6c4ecfb03d7470aaee076a400a45d8ead86a9` |
+| Profile | Image (local reference) | Arch | Manifest digest | Index digest |
+|---|---|---|---|---|
+| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `amd64` | `sha256:8c5f35933b0cffbc24d1f4bcf4bdb9a81d910cd63b1551653826555e991da5fe` | `sha256:94d3becf760fb603744451a795b0b308e3eae87398d4aed038436c4eb2239b1a` |
+| `g19pkg64` | `enforce-exec-shared:g19pkg64` | `arm64` | `sha256:336dac904960efa621784fd87604db6a4bb4ba793fa51fc319d00d3c9e9e860a` | `sha256:94d3becf760fb603744451a795b0b308e3eae87398d4aed038436c4eb2239b1a` |
+| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `amd64` | `sha256:355b2beba0615b53a9f6a02f7939f05657fd75171e8bfaf03bf0774910846be7` | `sha256:83b273e0a2cc26e73576ea5014577c3b87b6fb8a919c3d065062dc87a8876fd1` |
+| `g19pkg128` | `enforce-exec-shared:g19pkg128` | `arm64` | `sha256:98b753c550f83c9aa00bcd55caf6f34e173c8546e4ed8881468e7c772769780e` | `sha256:83b273e0a2cc26e73576ea5014577c3b87b6fb8a919c3d065062dc87a8876fd1` |
+| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `amd64` | `sha256:f9f6e87e23fe736de9cb33df4baec925fd0d9c1fc8002b64093d2675755db13d` | `sha256:118321c5bca4ff697f20effc785bf36bc5df2b9b9494e1aa31f21c59fdd6c8e9` |
+| `g19pkg256` | `enforce-exec-shared:g19pkg256` | `arm64` | `sha256:baecde98ccf7c62d9cd285101756965fdf5c623a7f49eb6789c1226a5768c81b` | `sha256:118321c5bca4ff697f20effc785bf36bc5df2b9b9494e1aa31f21c59fdd6c8e9` |
+| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `amd64` | `sha256:26eb8882d4912013d612aa69354ded56ed307dd726878564039c968ff2c4b043` | `sha256:775fa433f440905a30f4f100107799b33992776a000f735786f4bd485dedb718` |
+| `g19pkg512` | `enforce-exec-shared:g19pkg512` | `arm64` | `sha256:df7464dc02ecde4837a03b0f29852cbaeb4f5a14e7960dad878521e6687ab666` | `sha256:775fa433f440905a30f4f100107799b33992776a000f735786f4bd485dedb718` |
 
-The reference (tag) is not part of either digest.
+The reference (tag) is not part of any digest.
 
-- **Pins.** `testdata/shared_product_images.tsv` (profile, image, object
-  sha256, manifest and index digest) mirrors `sharedProductImagePins`
+- **Pins.** `testdata/shared_product_images.tsv` (profile, image, arch,
+  object sha256, manifest and index digest; one row per profile and
+  architecture) mirrors `sharedProductImagePins`
   (`TestSharedProductImagePinsMatchTestdata`). `SharedProductImagePins()`
   exports them, one per profile in profile order (`g19pkg64`, `128`, `256`,
-  `512`), with the object's `SharedProfile`. Its geometry is compiled into
+  `512`), each with its `Platforms` (arch, object sha256 and manifest
+  digest, amd64 then arm64), its `IndexDigest` and the objects'
+  `SharedProfile`. Its geometry is compiled into
   the object and annotated on the image (the geometry the qualification ran
   with, `TestSharedProductImageProfileMatchesQualification`). Its budget
   fields are host-side runtime limits, not in the object or the digests; the
@@ -409,13 +441,14 @@ The reference (tag) is not part of either digest.
   normalized name (`ghcr.io/inspektor-gadget/gadget/enforce-exec-shared:...`,
   like any short gadget name). The manifest-digest check is node-agent's,
   not IG's: the agent resolves the name in `tracers.tar` and pins the
-  manifest digest, so a re-wrapped index (`ig image export`) is harmless. IG
+  manifest digest of the architecture it checks, so a re-wrapped index (`ig image export`) is harmless. IG
   has no manifest or index check at run time; its runtime binding of an
   image is the loaded object's sha256 (one of this release's product
-  objects), the probe targets (no `attach_to` override) and the geometry
+  objects of the running architecture), the probe targets (no `attach_to` override) and the geometry
   annotations.
-- **Build.** `make enforce-exec-product-images` rebuilds the objects in the
-  pinned container, then runs `cmd/productimages` on the host: it writes the
+- **Build.** `make enforce-exec-product-images` rebuilds the objects of both
+  architectures in the pinned container, then runs `cmd/productimages` on
+  the host (`-objects DIR` with `DIR/amd64` and `DIR/arm64`): it writes the
   OCI layout `enforce-exec-product-objects/layout` and
   `product-images.json`, prints one OK/FAIL line per image with the built
   (and, on FAIL, the pinned) digests, and fails unless every digest equals
@@ -423,7 +456,7 @@ The reference (tag) is not part of either digest.
   steps and uploads the layout, the JSON and the check output
   (`check.log`) as the artifact `enforce-exec-product-images`.
 - **The digest check is not optional.** `BuildSharedProductImage` itself
-  compares the built manifest and index digests with the pin and returns an
+  compares the built manifest digests and the index digest with the pin and returns an
   error wrapping `ErrSharedProductImageMismatch` (with both digests) on any
   difference. So the drift check applies to whoever builds the images: IG CI
   and node-agent's image build alike. The digests depend on this source (the
@@ -447,9 +480,10 @@ The product kernel gate is exported for other BPF LSM sections
 (`kernel_identity.go`, `kernel_matrix.go`), so they do not keep a copy of it:
 
 - `SharedProductKernel() (KernelIdentity, error)`: the shared engine's
-  product kernel gate on the running kernel, in order: architecture amd64, a
-  readable lowercase-hex BTF digest, a non-empty release, a lowercase-hex
-  build-id, then `bpf` in the active LSM list, `ftrace_enabled=1` and no
+  product kernel gate on the running kernel, in order: architecture amd64 or
+  arm64 (`KernelIdentity.Arch` is the running one), a
+  readable lowercase-hex BTF digest, a non-empty release (6.0 or newer on
+  arm64), a lowercase-hex build-id, then `bpf` in the active LSM list, `ftrace_enabled=1` and no
   livepatch. It returns the running identity (for status reporting). A
   refusal wraps both the `*KernelCheckError` (`errors.As`) and
   `ErrSharedNativeUnavailable`. `StartNode` and the product image admission
@@ -461,12 +495,46 @@ The product kernel gate is exported for other BPF LSM sections
   Call it at every status computation; it is never cached.
 
 Every failure is a `*KernelCheckError` whose `Check` names the failed check
-(`arch`, `btf`, `release`, `build-id`, `bpf-lsm`, `ftrace`, `livepatch`)
-and whose message gives the reason. A read failure is a failed check, never
+(`arch`, `btf`, `release`, `min-release`, `build-id`, `bpf-lsm`, `ftrace`,
+`livepatch`) and whose message gives the reason. A read failure is a failed check, never
 a pass. If `AdmitKernel` fails, the section must not load. If
 `CheckKernelRuntime` fails, the section is NotReady and counts as
 unprotected: ftrace off stops BPF trampolines, so it is detected, not
 guarded.
+
+### Load ordering on arm64 (`SE_SMP_MB`)
+
+The rule: a lockless read bracket over kernel or shared map memory (read a
+sequence or generation, read the fields, re-read it) needs its loads in
+program order, and so does a writer that publishes fields under a scope or
+serial word. x86 (TSO) keeps loads in order and stores in order, so a
+compiler barrier is enough there. arm64 may satisfy a later load before an
+earlier one, and BPF has no load-acquire before ~6.15 (these objects load on
+6.12), so `SE_SMP_MB()` (`full/se_order.h`) is a fetching atomic on a per-CPU
+word: BPF_FETCH atomics are fully ordered (the arm64 JIT emits `ldsetal`,
+checked on Graviton 6.12 and 6.18), and the per-CPU word shares no cache
+line. On x86 it is a compiler barrier. It is 0 when ordered and -1 when the
+per-CPU word cannot be looked up; every site then treats its fact as
+UNKNOWN or fails its operation, never as a pass. A new lockless bracket must
+use it at both ends; a missing fence is an arm64-only bug that x86 testing
+cannot find.
+
+Every site:
+
+| Site | Bracket | On a failed fence |
+|---|---|---|
+| `exec_map_cover` (`full/shared_exec_map.h`) | snapshot record fields read before the serial/phase re-check | cover inconsistent: retried or UNKNOWN |
+| `full_stdin_pipe`, twice (`full/stdio.h`, `FULL_STDIN_FENCE`) | `files->count` read, then the fd table, then the re-check | stdin fact UNKNOWN |
+| `real_owner_reach_step`, twice (`opaque_real_owner_child_candidate.bpf.c`) | `d_parent` read between the opening and closing `d_seq` reads | path fact UNKNOWN |
+| `real_owner_mount_event`, twice | the walk's reads between the two mount namespace `event` reads | path fact UNKNOWN |
+| `real_owner_fs_seq`, twice | `fs->seq` opening and closing reads | odd count: every path fact UNKNOWN |
+| `real_owner_prepare_image`, four times | the image snapshot copy between its serial checks (two), and the root-anchor copy between its scope checks (two, pairing with the publisher) | `image->known` or `anchor->known` 0 (UNKNOWN) |
+| `opaque_real_adopt_finish`, twice (`opaque_real_owner_product_publisher.h`) | writer: `scope = 0`, the anchor fields, then the new scope | adoption fails (`OPAQUE_REAL_CMD_INVARIANT`), anchor stays UNKNOWN |
+
+The exec restart fence (`../restartfence`) has the same rule for its
+`fence_state` / `fence_owner` pair (`arm_owner` and the exec check); it
+re-reads the state with a fully ordered atomic on the disagreeing path
+only, see its README.
 
 ### What the probes cannot prove
 
@@ -503,7 +571,9 @@ allow and deny by path keep working.
 - Out-of-tree or unsigned module taints are allowed: only the livepatch bit
   is gated.
 - **Unproven:** SELinux enforcing; lockdown modes other than none; other BPF
-  users beyond the synthetic coexistence tests; arm64.
+  users beyond the synthetic coexistence tests; arm64 beyond the kernels its
+  product-load ran on (AWS Graviton, AL2023 6.12 and 6.18, GREEN); an EKS
+  Graviton node group (pending).
 - Argv predicates are refused (D1). The AT_EXECVE_CHECK and RETIRING residuals
   (D3/D4) and the migration-out residual (`MigrationOutUnenforced`) apply.
 

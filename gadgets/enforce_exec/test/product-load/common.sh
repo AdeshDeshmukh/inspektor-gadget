@@ -13,9 +13,13 @@ PRODUCT_LOAD_FTRACE_PROFILE=128
 product_object() { echo "g19pkg$1.bpf.o"; }           # profile
 product_image() { echo "local/shared-product:pkg$1"; } # profile (the layout builder's reference)
 
+# PRODUCT_LOAD_ARCH (default amd64) is the test machine's architecture: the
+# bundle carries that architecture's objects, images and binaries.
 # PRODUCT_LOAD_PROFILES (default: every profile) selects the profiles of the
 # Ready, restart and negatives steps; it must include the ftrace profile.
 product_require_profiles() {
+	PRODUCT_LOAD_ARCH=${PRODUCT_LOAD_ARCH:-amd64}
+	case $PRODUCT_LOAD_ARCH in amd64 | arm64) ;; *) echo "PRODUCT_LOAD_ARCH: want amd64 or arm64, not $PRODUCT_LOAD_ARCH" >&2; return 1 ;; esac
 	PRODUCT_LOAD_PROFILES=${PRODUCT_LOAD_PROFILES:-$PRODUCT_LOAD_ALL_PROFILES}
 	local p
 	for p in $PRODUCT_LOAD_PROFILES; do

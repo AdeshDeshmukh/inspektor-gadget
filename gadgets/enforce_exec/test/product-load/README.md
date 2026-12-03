@@ -25,7 +25,8 @@ kernel.
 
 ## Run on a droplet
 
-The test machine must be amd64 with BTF, `bpf` in the active LSM list
+The test machine must be amd64 or arm64 (`PRODUCT_LOAD_ARCH`, default amd64,
+selects the bundle) with BTF, `bpf` in the active LSM list
 (`lsm=...,bpf` on the kernel command line), `kernel.ftrace_enabled=1`, no
 livepatch, cgroup v2 and bpffs at `/sys/fs/bpf`. Treat it as disposable: the
 run loads BPF LSM programs and toggles ftrace.
@@ -42,7 +43,8 @@ make enforce-exec-product-load ENFORCE_EXEC_PRODUCT_LOAD_RUN=/path/run-1 ENFORCE
 
 Without ssh access from the workstation, do `remote` by hand: copy
 `/path/run-1/bundle` to the machine, run
-`PRODUCT_LOAD_RUN=<run-id> bundle/guest.sh bundle out` as root, copy
+`PRODUCT_LOAD_RUN=<run-id> bundle/guest.sh bundle out` as root (the
+architecture comes from `bundle/arch`), copy
 `out/kernel` back to `/path/run-1/results/kernel` and write its `infra.tsv`
 (`name<TAB>exit-code<TAB>detail` per step, e.g. `guest	0	guest.sh exit`)
 before `host.sh judge`.

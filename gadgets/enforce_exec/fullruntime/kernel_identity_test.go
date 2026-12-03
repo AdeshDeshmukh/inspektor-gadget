@@ -12,16 +12,25 @@ import (
 )
 
 // TestAdmitKernel: every kernel is admitted the same way, on its checks:
-// any build that passes them returns its own identity; a wrong
-// architecture, a failed control and an unreadable or malformed identity
+// any build that passes them, amd64 or arm64, returns its own identity; an
+// architecture other than amd64 and arm64, a failed control and an unreadable or malformed identity
 // are refused with a bare *KernelCheckError (it does not wrap
 // ErrSharedNativeUnavailable).
 func TestAdmitKernel(t *testing.T) {
-	for _, k := range []*fakeProductKernel{arbitraryProductKernel(), otherProductKernel()} {
+	for _, k := range []*fakeProductKernel{arbitraryProductKernel(), otherProductKernel(), arm64ProductKernel()} {
 		useProductKernel(t, k)
-		want := KernelIdentity{Arch: "amd64", Release: k.release, BTF: k.digest, BuildID: k.buildID}
+		want := KernelIdentity{Arch: k.arch, Release: k.release, BTF: k.digest, BuildID: k.buildID}
 		if got, err := AdmitKernel(); err != nil || got != want {
 			t.Fatalf("%s: %+v %v", k.release, got, err)
+		}
+	}
+	// arm64 from 6.0 passes the floor; amd64 has none.
+	for _, c := range []struct{ arch, release string }{{"arm64", "6.0.0"}, {"arm64", "6.1.0-rc1"}, {"arm64", "10.0"}, {"amd64", "5.4.0-1"}} {
+		k := arbitraryProductKernel()
+		k.arch, k.release = c.arch, c.release
+		useProductKernel(t, k)
+		if _, err := AdmitKernel(); err != nil {
+			t.Errorf("%s %s: %v", c.arch, c.release, err)
 		}
 	}
 	k := arbitraryProductKernel()
@@ -36,8 +45,10 @@ func TestAdmitKernel(t *testing.T) {
 		mutate func(*fakeProductKernel)
 		check  string
 	}{
-		{"other arch", func(k *fakeProductKernel) { k.arch = "arm64" }, KernelCheckArch},
+		{"other arch", func(k *fakeProductKernel) { k.arch = "riscv64" }, KernelCheckArch},
+		{"empty arch", func(k *fakeProductKernel) { k.arch = "" }, KernelCheckArch},
 		{"uname arch spelling", func(k *fakeProductKernel) { k.arch = "x86_64" }, KernelCheckArch},
+		{"uname arm64 spelling", func(k *fakeProductKernel) { k.arch = "aarch64" }, KernelCheckArch},
 		{"no bpf LSM", func(k *fakeProductKernel) { k.lsm = "selinux" }, KernelCheckBPFLSM},
 		{"LSM read failure", func(k *fakeProductKernel) { k.lsmErr = readErr }, KernelCheckBPFLSM},
 		{"ftrace off", func(k *fakeProductKernel) { k.ftrace = "0\n" }, KernelCheckFtrace},
@@ -47,6 +58,9 @@ func TestAdmitKernel(t *testing.T) {
 		{"short BTF", func(k *fakeProductKernel) { k.digest = "ab" }, KernelCheckBTF},
 		{"release read failure", func(k *fakeProductKernel) { k.releaseErr = readErr }, KernelCheckRelease},
 		{"empty release", func(k *fakeProductKernel) { k.release = " " }, KernelCheckRelease},
+		{"arm64 before 6.0", func(k *fakeProductKernel) { k.arch, k.release = "arm64", "5.15.0-1051-aws" }, KernelCheckMinRelease},
+		{"arm64 5.19", func(k *fakeProductKernel) { k.arch, k.release = "arm64", "5.19.17" }, KernelCheckMinRelease},
+		{"arm64 release without version", func(k *fakeProductKernel) { k.arch, k.release = "arm64", "linux-aws" }, KernelCheckMinRelease},
 		{"build-id read failure", func(k *fakeProductKernel) { k.buildIDErr = readErr }, KernelCheckBuildID},
 		{"empty build-id", func(k *fakeProductKernel) { k.buildID = "" }, KernelCheckBuildID},
 		{"uppercase build-id", func(k *fakeProductKernel) { k.buildID = strings.ToUpper(k.buildID) }, KernelCheckBuildID},

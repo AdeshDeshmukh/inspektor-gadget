@@ -1,11 +1,17 @@
 # Shared product objects of this release (stage 1: D3's one CO-RE object per
-# profile for every kernel, built with D1's LSM-only exec outcome).
-# TestSharedProductObjectsMatchTestdata requires sharedProductObjects to
-# equal these lines; bpf/build-product.sh --check
-# rebuilds them with the pinned toolchain and compares.
+# profile and architecture for every kernel, built with D1's LSM-only exec
+# outcome). One line per architecture and profile: the amd64 lines, then the
+# arm64 lines, each in profile order. TestSharedProductObjectsMatchTestdata
+# requires sharedProductObjects to equal these lines;
+# ENFORCE_EXEC_PRODUCT_ARCH=<arch> bpf/build-product.sh --check rebuilds an
+# architecture's objects with the pinned toolchain and compares.
 #
-# profile	sha256
-g19pkg64	9f00ea6820f8c5e70b125582a67831617d2d008e279e3c095574893f64846a52
-g19pkg128	176b7a9bb7ec5ab2dd037deb25a80c0dec196d99f58a3e588f04a30e8631441b
-g19pkg256	7e6b8531fd9fef26a9b1604c155cd6ce8ae556fbb6d473fa4c4f1f901c3fba21
-g19pkg512	51bda11d77573d5d4b4e0794b0c4d1aca93a05deb45e9b4dd5fe775fc80ce127
+# profile	arch	sha256
+g19pkg64	amd64	537036dc3ecc24ed6b5c1302287d620249ce8d8a43ae618b9b085c5a3b33a5ac
+g19pkg128	amd64	31d2aeb2c7b650b9c298a4e5e3274567100f3f01fd56318a2445688c551aa23d
+g19pkg256	amd64	e84dc0c9ccf16bd1db5094425090aafcfd09ee494465d7a6fb3bdeded79779c4
+g19pkg512	amd64	7b5a44788c9583e747ca5713f2537eec1b4d51260f3ac0d367ed2cea8f6bbfb8
+g19pkg64	arm64	766e023b546d24de323e49017f0cbb2f7a257236fcac02f7037c8fc272025d27
+g19pkg128	arm64	9260975c54422d4b2d5a26f50f991eb08bd95baa843b7da033c168b96bc037e7
+g19pkg256	arm64	771913596d21e1da0b6b88453a1febf6771f1386b183b55d8b594a3942115c05
+g19pkg512	arm64	04a68812e3499cbfe8859bb85a8a681e8d8641dd923d2de67322b5a35fc70504

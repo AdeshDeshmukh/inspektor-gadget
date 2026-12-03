@@ -20,9 +20,9 @@ import (
 )
 
 // Runtime feature probing for the single CO-RE product object. The product
-// gate (verifySharedProductKernel) admits every x86_64 kernel the same way,
-// on its probes; the shared candidate path of a qualification build runs the
-// same checks (verifySharedCandidateKernel).
+// gate (verifySharedProductKernel) admits every amd64 and arm64 kernel the
+// same way, on its probes; the shared candidate path of a qualification build
+// runs the same checks (verifySharedCandidateKernel).
 //
 // What the probes cover, and what they cannot:
 //   - every kernel type, field, kfunc and BTF attach target the object needs

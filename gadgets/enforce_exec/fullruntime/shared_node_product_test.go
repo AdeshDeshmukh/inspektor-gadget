@@ -57,7 +57,7 @@ func TestSharedProductStartNodeKernelGate(t *testing.T) {
 		"livepatch":           func(k *fakeProductKernel) { k.tainted = "32768" },
 		"no bpf LSM":          func(k *fakeProductKernel) { k.lsm = "selinux" },
 		"ftrace off":          func(k *fakeProductKernel) { k.ftrace = "0" },
-		"non-amd64":           func(k *fakeProductKernel) { k.arch = "arm64" },
+		"other arch":          func(k *fakeProductKernel) { k.arch = "riscv64" },
 	} {
 		for kname, healthy := range kernels {
 			k := *healthy

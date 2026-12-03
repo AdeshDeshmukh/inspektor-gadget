@@ -143,16 +143,23 @@ func withProbeTarget(r *operators.NativeResources, name, target string) *operato
 }
 
 // TestSharedProductImageObjectAdmission: the loaded object must be one of
-// this release's product objects (sharedProductObjects), on every kernel
-// alike; an unknown digest is refused everywhere; a kernel the gate refuses
-// is refused whatever the object.
+// this release's product objects of the running architecture
+// (sharedProductObjects), on every kernel of it alike; an object of the other
+// architecture and an unknown digest are refused everywhere; a kernel the
+// gate refuses is refused whatever the object.
 func TestSharedProductImageObjectAdmission(t *testing.T) {
-	kernels := []*fakeProductKernel{arbitraryProductKernel(), otherProductKernel()}
+	kernels := []*fakeProductKernel{arbitraryProductKernel(), otherProductKernel(), arm64ProductKernel()}
 	for _, k := range kernels {
 		useProductKernel(t, k)
-		for profile, obj := range sharedProductObjects {
-			if err := admitSharedProductImage(sharedProductImageContext(obj), sharedProductImageMetadata(), sharedProductResources()); err != nil {
-				t.Fatalf("%s: product object %s refused: %v", k.release, profile, err)
+		for arch, objects := range sharedProductObjects {
+			for profile, obj := range objects {
+				err := admitSharedProductImage(sharedProductImageContext(obj), sharedProductImageMetadata(), sharedProductResources())
+				if arch == k.arch && err != nil {
+					t.Fatalf("%s: product object %s %s refused: %v", k.release, arch, profile, err)
+				}
+				if arch != k.arch && (!errors.Is(err, ErrSharedNativeUnavailable) || !strings.Contains(err.Error(), "not a product object of this release")) {
+					t.Fatalf("%s: %s product object %s on %s: %v", k.release, arch, profile, k.arch, err)
+				}
 			}
 		}
 		err := admitSharedProductImage(sharedProductImageContext(strings.Repeat("cd", 32)), sharedProductImageMetadata(), sharedProductResources())
@@ -169,7 +176,7 @@ func TestSharedProductImageObjectAdmission(t *testing.T) {
 		if _, err := SharedProductKernel(); !errors.Is(err, ErrSharedNativeUnavailable) {
 			t.Fatalf("%s without the bpf LSM admitted: %v", k.release, err)
 		}
-		err := admitSharedProductImage(sharedProductImageContext(sharedProductObjects["g19pkg128"]), sharedProductImageMetadata(), sharedProductResources())
+		err := admitSharedProductImage(sharedProductImageContext(sharedProductObjects[k.arch]["g19pkg128"]), sharedProductImageMetadata(), sharedProductResources())
 		if !errors.Is(err, ErrSharedNativeUnavailable) {
 			t.Fatalf("product image admitted on %s without the bpf LSM: %v", k.release, err)
 		}
@@ -180,10 +187,11 @@ func TestSharedProductImageObjectAdmission(t *testing.T) {
 // TestSharedProductFailureTargets): the image's probes are the
 // tracepoint set on their own section targets (no per-kernel symbol, no
 // attach_to override), and the loaded object's sha256 is one of the
-// release's product objects (D3: the same set on every kernel).
+// release's product objects of the running architecture (D3: the same set
+// on every kernel of it).
 func TestSharedProductImageAdmissionRefusals(t *testing.T) {
 	useProductKernel(t, arbitraryProductKernel())
-	elf := sharedProductObjects["g19pkg128"]
+	elf := sharedProductObjects["amd64"]["g19pkg128"]
 	good := sharedProductResources
 	if err := admitSharedProductImage(sharedProductImageContext(elf), sharedProductImageMetadata(), good()); err != nil {
 		t.Fatalf("product image refused: %v", err)
