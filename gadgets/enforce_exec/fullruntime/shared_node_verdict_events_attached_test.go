@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/bits"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -418,6 +419,34 @@ func TestSharedNodeVerdictEventsAttached(t *testing.T) {
 	}
 	t.Logf("load_epoch %#x", first.loadEpoch)
 	t.Logf("first execs: (task_cookie, exec_id) (%d, %d) (%d, %d) (%d, %d)", first.taskCookie, first.execID, second.taskCookie, second.execID, other.taskCookie, other.execID)
+
+	// SUB-10297: a host-joined task (no TASK, a runtime entry like
+	// kubectl exec) execs in place: exactly one fault event per pass, error
+	// SE_VERDICT_ERROR_ENTRY (4), the route's generation and scope (no
+	// receipt: exec_id and task_cookie 0), the target path; Strict refuses
+	// (126), Audit allows unevaluated. The exact counts above and below
+	// show that an owned, evaluated pass still emits only its decision.
+	for name, status := range map[string]int{"A": eperm, "B": 0} {
+		from := c.count()
+		cmd := exec.Command("/bin/bash", "-c", `echo $$ > "$1/cgroup.procs" || exit 99; exec `+sharedTruePath, "ig15-g020-events-entry", filepath.Join(root, strings.ToLower(name)))
+		got := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("entry %s: %v", name, err)
+			}
+			got = exit.ExitCode()
+		}
+		if got != status {
+			t.Fatalf("entry %s: rc %d, want %d", name, got, status)
+		}
+		e := wait(c, from, inits[name].ino, 1, "entry "+name, sharedTruePath)[0]
+		if e.deny != 1 || e.mode != classes[name] || e.errorCode != 4 || e.pass != SharedVerdictPassUnknown || e.execClass != classes[name] ||
+			e.generation != states[name].Generation || e.scope != states[name].Scope || e.scope == 0 || e.execID != 0 || e.taskCookie != 0 || e.pathResult != int32(len(sharedTruePath)+1) {
+			t.Fatalf("entry %s: event %+v, route %+v", name, e, states[name])
+		}
+		t.Logf("entry %s: rc %d, one fault event %+v", name, got, e)
+	}
 
 	// Strict deny, Audit would-deny, with the matched rule.
 	publish("deny interpreter", never, fullpolicy.Rule{Name: "interp", Action: fullpolicy.Deny, Target: fullpolicy.Target{Path: []string{files.interp}}})
