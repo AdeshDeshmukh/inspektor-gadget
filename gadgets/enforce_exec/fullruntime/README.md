@@ -142,9 +142,19 @@ and `load_epoch`.
   informational only (pids are reused). `generation` and `scope` name the
   route publication (`SharedCompiled.Generation`); bit i of `matched_rules`
   is `SharedCompiled.Program.Rules[i]`. A fault event carries the exec's
-  identity when its receipt is still present, 0 otherwise.
+  identity when its receipt is still present, 0 otherwise. An owned exec
+  pass that never reaches a policy program (ENTRY, a failed open or reader
+  begin, a pending or terminal fault, a failed transfer) emits its one fault
+  event from the `bprm_check_security` program; it usually has no receipt,
+  so the program takes `generation` and `scope` from the pass's route claim
+  instead: the consumer routes it like any other event (SUB-10297). It carries
+  the exec file's path when known (best effort, for the report only:
+  `bpf_path_d_path` of `bprm->file`, absolute, at most 255 bytes, not
+  anchored or walked to the root like the pass facts; a deleted file keeps
+  the " (deleted)" suffix), else `path_result` -1. A fork refusal emits no
+  event.
 - **Verdict.** `deny && mode == 2` is exactly the LSM denial. `error` is
-  0..3: an Audit UNKNOWN fact is `error 0` with `uncertain 1`.
+  0..4: an Audit UNKNOWN fact is `error 0` with `uncertain 1`.
   `deny` then reports what the known facts decided (often the fallback
   allow), so an Audit UNKNOWN on a deny rule would look like a plain allow:
   `uncertain_deny 1` says a deny could not be decided because of an UNKNOWN
@@ -156,7 +166,9 @@ and `load_epoch`.
   UNKNOWN fact (`error 2`) or role conflict (`error 3`) reports the class
   verdict `deny 1 mode 2`. Faults (user decision D1): Strict `deny 1 mode 2
   error 1`, Audit `deny 1 mode 1 error 1`, `pass` 4294967295, every
-  `facts_unknown` bit. A prior LSM denial emits nothing.
+  `facts_unknown` bit. A fault whose pass was ENTRY (a task with no TASK, a
+  runtime entry refused by design) has `error 4` (`SE_VERDICT_ERROR_ENTRY`)
+  instead of 1 (SUB-10297). A prior LSM denial emits nothing.
 - **Delivery never decides a verdict.** The verdict is computed before the
   event is reserved; a full ring loses the event (`KernelEventCounters`
   `Lost`), which labels the node Degraded only (D2), never NotReady.
@@ -1305,11 +1317,19 @@ thresholds in `fail_closed_rate.go`):
 - An unreadable or missing witness, or a counter that moved backwards, is
   **unknown**, never a zero rate.
 - Product-publisher objects (G019 M4) have a 13-cell witness:
-  - cell 11 is **ENTRY**: an exec on an OWNED route by a task that has no
-    TASK at all, such as a runtime exec entry or a migration into the cgroup.
-    It is reported apart, like the WORK retry subset, and is never added to
-    Total. A failed open while a TASK exists stays class 8 (open-parent) and
-    counts in Total.
+  - cell 11 is **ENTRY**: an exec or a fork on an OWNED route by a task
+    that has no TASK at all, such as a runtime exec entry (`kubectl exec`)
+    or a migration into the cgroup. It is reported apart, like the WORK
+    retry subset, and is never added to Total: such a task is refused by
+    design (Strict denies, Audit leaves it unevaluated), which is not an
+    enforcement fault of a managed task (SUB-10297). A failed open while a
+    TASK exists stays class 8 (open-parent, exec) or class 1 (source
+    refusal, fork) and counts in Total. A managed task never reaches ENTRY
+    by losing its TASK in an agent restart: the new node's route is OWNED
+    only after a root-task adoption that gives every task of the cgroup a
+    TASK, and that adoption refuses a cgroup with any task outside the
+    init's process (`AdoptionIdentity`), so such a route never becomes
+    OWNED (`TestSharedNodeRestartLineageAttached`).
   - cell 12 is **ADMISSION**: every exec admission fault of the exec reader
     (a latched, adopting or reserved route, a degraded exec-capsule
     admission, a frozen-class mismatch). Strict and invariant faults deny,
