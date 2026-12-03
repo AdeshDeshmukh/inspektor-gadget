@@ -11,7 +11,12 @@ KERNELS = {
     "debian12": "6.1.0-54-amd64",
     "al2023-k612": "6.12.113-138.209.amzn2023.x86_64",
     "al2023-k618": "6.18.56-125.164.amzn2023.x86_64",
+    "al2023-arm64-k612": "6.12.115-140.213.amzn2023.aarch64",
+    "al2023-arm64-k618": "6.18.62-127.181.amzn2023.aarch64",
 }
+# Graviton instances short of metal expose no nested KVM, so the arm64 rows
+# run the payload directly on a disposable EC2 instance.
+ACCEL = {distro: ("ec2" if "-arm64-" in distro else "kvm") for distro in KERNELS}
 CASES = ["graceful", "sigkill", "partial-move", "abi-skew", "cgroup-exit",
          "selfexec", "thread-selfexec", "failed-selfexec", "uninstall",
          "load-failure", "nonce", "mixed-mode"]
@@ -281,7 +286,7 @@ def validate(root, variant):
     manifest = json.loads((root / "run-manifest.json").read_text())
     assert manifest["distro"] in KERNELS, "unexpected distro"
     assert manifest["guest_uname_r"] == KERNELS[manifest["distro"]], "wrong kernel"
-    assert manifest["accel"] == "kvm", "not KVM"
+    assert manifest["accel"] == ACCEL[manifest["distro"]], "unexpected accelerator"
     assert manifest["timed_out"] == 0, "VM timed out"
     guest = root / "guest"
     log = (guest / "oracle.log").read_text()

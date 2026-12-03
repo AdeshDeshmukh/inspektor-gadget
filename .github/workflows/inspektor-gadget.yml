@@ -1569,6 +1569,40 @@ jobs:
         go test -race -count=1 -timeout=20m "${packages[@]}"
         go vet "${packages[@]}"
 
+  test-restartfence-objects:
+    name: Exec restart fence objects (amd64, arm64)
+    # The embedded fence ELFs must rebuild byte for byte in the pinned builder,
+    # and both must parse and pass the pin inventory. Nothing is loaded.
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    env:
+      GOWORK: 'off'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Setup go
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version: ${{ env.GO_VERSION }}
+        cache: ${{ env.IS_RELEASE == 'false' }} # zizmor: ignore[cache-poisoning]
+    - name: Rebuild and compare the fence objects
+      run: |
+        out=$(mktemp -d)
+        chmod 0777 "$out"
+        for arch in amd64 arm64; do
+          docker run --rm -u "$(id -u):$(id -g)" -e FENCE_ARCH="$arch" \
+            -v "$PWD:/work:ro" -v "$out:/out" -w /work "$DEFAULT_GADGET_BUILDER_IMAGE" \
+            bash gadgets/enforce_exec/restartfence/bpf/build.sh "/out/fence_$arch.elf"
+          cmp "$out/fence_$arch.elf" "gadgets/enforce_exec/restartfence/bpf/fence_$arch.elf"
+        done
+        sha256sum gadgets/enforce_exec/restartfence/bpf/fence_*.elf
+    - name: Pin inventory and arm64 build
+      run: |
+        go test -count=1 -run 'TestFenceObjectPinInventory|TestFenceSafePinNames' ./gadgets/enforce_exec/restartfence
+        GOARCH=arm64 go vet ./gadgets/enforce_exec/restartfence
+
   test-enforce-exec-product-objects:
     name: Exec enforcement product objects match their pins
     # Rebuilds g19pkg{64,128,256,512} (stage 1: one CO-RE object per profile
@@ -2972,6 +3006,7 @@ jobs:
     # level: 5
     needs:
       - test-enforce-exec-go
+      - test-restartfence-objects
       - test-integration-aks
       - ebpf-objects-checks
       - lint

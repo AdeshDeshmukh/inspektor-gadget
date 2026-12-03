@@ -193,9 +193,16 @@ func TestFenceSafePinNames(t *testing.T) {
 	}
 }
 
-// Parsing the shipped ELF is unprivileged: no program/map is loaded or attached.
+// Parsing the shipped ELFs is unprivileged: no program/map is loaded or
+// attached, so every architecture's object is checked on any host.
 func TestFenceObjectPinInventory(t *testing.T) {
-	s, err := ebpf.LoadCollectionSpec("bpf/fence_amd64.elf")
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) { checkFenceObjectPinInventory(t, "bpf/fence_"+arch+".elf") })
+	}
+}
+
+func checkFenceObjectPinInventory(t *testing.T, path string) {
+	s, err := ebpf.LoadCollectionSpec(path)
 	if err != nil {
 		t.Fatal(err)
 	}

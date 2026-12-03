@@ -523,8 +523,10 @@ not earn a normal or outage verdict count.
 
 ## Build and qualification
 
-The AMD64 object is in `bpf/fence_amd64.elf`. Regenerate with
-`go generate .` in this directory using the repository-pinned gadget-builder
+The objects are `bpf/fence_amd64.elf` and `bpf/fence_arm64.elf`; each
+`GOARCH` embeds its own. Regenerate one with
+`FENCE_ARCH=<amd64|arm64> bash bpf/build.sh bpf/fence_<arch>.elf` (or
+`go generate .` for the host's architecture) using the repository-pinned gadget-builder
 image from `Makefile` (`clang`, libbpf headers and `llvm-strip`; see
 `bpf/build.sh`). Build qualification payloads with that same toolchain and
 verify the baseline fence object matches the embedded object byte for byte
@@ -532,7 +534,42 @@ before running the oracle. `CLANG` and `LLVM_STRIP` overrides remain available,
 but changing the toolchain requires regenerating and qualifying the resulting
 exact object; a previous object's qualification does not transfer.
 The build is separate from, and does not rotate, the product object's pins.
-Non-AMD64 embedded use is currently refused.
+Any other architecture is refused (`ErrUnsupportedNode`). On arm64 the fourth
+`prctl` argument is read from the C ABI register (`x3`); x86-64 reads `r10`.
+Unlike an x86 ia32 entry (which zeroes `r10`), an AArch32 compat task could
+reach the arm64 register path with syscall 167, but registration still needs
+the current nonce. The arm64 object is qualified on AL2023 6.12 and 6.18 (BPF
+LSM trampolines need 6.0 or newer).
+
+Load ordering on arm64. `fence_reg` publishes the owner (`fence_owner`) and
+then CASes `fence_state`, so the writer is ordered. Readers load the state and
+then look the owner up; x86 (TSO) keeps those loads in order, but on arm64 the
+owner load may be satisfied first and pair a new incarnation with the previous
+owner. Two readers do this:
+
+- `arm_owner` (on exit, self-exec and every exec check): an unordered pair would take the
+  inconsistent-owner branch and clear a fresh registration, so node-agent would
+  hold an attested fence while the kernel denies every Strict exec as an
+  outage until the next registration.
+- `fence_exec`: an unordered pair would count an exec as unattributed (a
+  transient deny or miscount during registration).
+
+On arm64 each reader, when the owner disagrees with the state, re-reads the
+state with a fully ordered atomic (`__sync_fetch_and_or(state, 0)`: BPF_FETCH,
+which the arm64 JIT emits as `ldsetal`; BPF has no load-acquire before ~6.15)
+and looks the owner up after it, then decides. A state written by
+`fence_reg`'s CAS then comes with its owner. The agreeing path, every steady
+state exec, costs nothing. The macros (`FENCE_OWNER_REREAD`,
+`FENCE_ORDERED_LABEL`, `FENCE_EXEC_REREAD` in `bpf/fence.h`) expand to nothing
+on x86 and sit on `fence.bpf.c` lines that hold no x86 code: BTF line info
+records each code line's number and text, so an added line would change the
+amd64 object's bytes although its code is the same. An arm64-only change must
+not add, remove or edit an x86 code line; CI's byte comparison catches it.
+CI rebuilds both objects in the pinned builder and requires them to match the
+committed bytes. `qualification/build.sh` honors `FENCE_ARCH` and cross-compiles
+the static probe for a foreign-architecture guest. Give the oracle guest more
+than one vCPU: on a single vCPU the probes cannot run during a mixed-mode
+transition, so the baseline fails `mixed-mode` transition coverage.
 
 The enrolled-graph and retirement code (`internal/fenceretire`, the
 `enrolled_*`, `node_provision_*` and `selector_*` files and the `cmd/fence-*`

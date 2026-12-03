@@ -79,4 +79,55 @@ struct fence_event {
 	__u32 mode;
 };
 
+/* Load ordering of fence_state before fence_owner (arm64 only).
+ *
+ * fence_reg publishes the owner and then CASes the state, so the writer is
+ * ordered. A reader loads the state and then looks the owner up; on arm64
+ * that second load may be satisfied first (no address dependency: a separate
+ * map lookup) and pair a new incarnation with the previous owner. x86 (TSO)
+ * keeps loads in order.
+ *
+ * Only the disagreeing path pays for the fix: when the owner disagrees with
+ * the state, the state is re-read with a fully ordered atomic (BPF_FETCH: the
+ * arm64 JIT emits ldsetal; BPF has no load-acquire before ~6.15 and the fence
+ * loads on 6.12) and the owner is looked up after it, so a state written by
+ * fence_reg's CAS comes with its owner.
+ *
+ * These are macros used on lines of fence.bpf.c that hold no x86 code, and
+ * they expand to nothing on x86: BTF line info records each code line's number
+ * and text, so any line added to fence.bpf.c would change the amd64 object's
+ * bytes (6609d8ec...) although its code is the same. Keep it that way: an
+ * arm64-only change must not add, remove or edit an x86 code line.
+ */
+#if defined(__TARGET_ARCH_arm64)
+/* arm_owner: re-read; a consistent pair continues at FENCE_ORDERED_LABEL. */
+#define FENCE_OWNER_REREAD(state, incarnation, owner, label)                  \
+	{                                                                      \
+		incarnation = __sync_fetch_and_or(state, 0);                   \
+		if (!incarnation || incarnation == FENCE_RETIRED)              \
+			return;                                                \
+		owner = bpf_map_lookup_elem(&fence_owner, &zero);              \
+		if (owner && owner->incarnation == incarnation)                \
+			goto label;                                            \
+	}
+#define FENCE_ORDERED_LABEL(label) label:;
+/* fence_exec: re-read a disagreeing pair, then retry the owner fast path. */
+#define FENCE_EXEC_REREAD(state, live, owner, issued, handover_owner)          \
+	if (state && live && issued != live) {                                 \
+		live = __sync_fetch_and_or(state, 0);                          \
+		if (live == FENCE_RETIRED)                                     \
+			return 0;                                              \
+		owner = bpf_map_lookup_elem(&fence_owner, &zero);              \
+		issued = owner ? owner->incarnation : 0;                       \
+		if (live && handover_owner == live && issued == live)          \
+			return 0;                                              \
+	}
+#elif defined(__TARGET_ARCH_x86)
+#define FENCE_OWNER_REREAD(state, incarnation, owner, label)
+#define FENCE_ORDERED_LABEL(label)
+#define FENCE_EXEC_REREAD(state, live, owner, issued, handover_owner)
+#else
+#error "fence: x86 and arm64 only"
+#endif
+
 #endif

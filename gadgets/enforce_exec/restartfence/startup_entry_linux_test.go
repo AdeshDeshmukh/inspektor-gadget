@@ -16,7 +16,7 @@ func TestOpenDesignatedCanceledBeforeFixedHostIO(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	got, err := OpenDesignated(ctx)
-	if got != nil || err == nil || runtime.GOARCH == "amd64" && !errors.Is(err, context.Canceled) {
+	if got != nil || err == nil || (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") && !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled or unsupported startup returned a handle: %v %v", got, err)
 	}
 }
