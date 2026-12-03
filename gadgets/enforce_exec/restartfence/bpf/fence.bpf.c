@@ -83,11 +83,11 @@ static __always_inline void arm_owner(struct task_struct *task, bool exiting)
 
 	struct fence_identity *owner = bpf_map_lookup_elem(&fence_owner, &zero);
 	if (!owner || owner->incarnation != incarnation) {
-		/* Inconsistent owner state cannot justify leaving protection off. */
+		FENCE_OWNER_REREAD(state, incarnation, owner, owner_ordered); /* Inconsistent owner state cannot justify leaving protection off. */
 		__sync_val_compare_and_swap(state, incarnation, 0);
 		return;
 	}
-
+	FENCE_ORDERED_LABEL(owner_ordered)
 	__u32 tgid = bpf_get_current_pid_tgid() >> 32;
 	if (tgid != owner->tgid)
 		return;
@@ -569,7 +569,7 @@ long BPF_PROG(fence_exec, struct linux_binprm *bprm, int prior)
 	if (live && handover_owner == live && issued == live)
 		return 0;
 
-	/* Provenance does not participate in the verdict. */
+	FENCE_EXEC_REREAD(state, live, owner, issued, handover_owner); /* Provenance does not participate in the verdict. */
 	bool unattributed = !valid_epoch(live, issued, epoch);
 	bool outage = !live || (!unattributed && epoch != live);
 	account(cgid, binding->pod_uid_hash, mode, outage, unattributed);

@@ -538,8 +538,33 @@ Any other architecture is refused (`ErrUnsupportedNode`). On arm64 the fourth
 `prctl` argument is read from the C ABI register (`x3`); x86-64 reads `r10`.
 Unlike an x86 ia32 entry (which zeroes `r10`), an AArch32 compat task could
 reach the arm64 register path with syscall 167, but registration still needs
-the current nonce, and Graviton CPUs have no AArch32 EL0. The arm64 object is
-qualified on AL2023 6.12 and 6.18 (BPF LSM trampolines need 6.0 or newer).
+the current nonce. The arm64 object is qualified on AL2023 6.12 and 6.18 (BPF
+LSM trampolines need 6.0 or newer).
+
+Load ordering on arm64. `fence_reg` publishes the owner (`fence_owner`) and
+then CASes `fence_state`, so the writer is ordered. Readers load the state and
+then look the owner up; x86 (TSO) keeps those loads in order, but on arm64 the
+owner load may be satisfied first and pair a new incarnation with the previous
+owner. Two readers do this:
+
+- `arm_owner` (on exit, self-exec and every exec check): an unordered pair would take the
+  inconsistent-owner branch and clear a fresh registration, so node-agent would
+  hold an attested fence while the kernel denies every Strict exec as an
+  outage until the next registration.
+- `fence_exec`: an unordered pair would count an exec as unattributed (a
+  transient deny or miscount during registration).
+
+On arm64 each reader, when the owner disagrees with the state, re-reads the
+state with a fully ordered atomic (`__sync_fetch_and_or(state, 0)`: BPF_FETCH,
+which the arm64 JIT emits as `ldsetal`; BPF has no load-acquire before ~6.15)
+and looks the owner up after it, then decides. A state written by
+`fence_reg`'s CAS then comes with its owner. The agreeing path, every steady
+state exec, costs nothing. The macros (`FENCE_OWNER_REREAD`,
+`FENCE_ORDERED_LABEL`, `FENCE_EXEC_REREAD` in `bpf/fence.h`) expand to nothing
+on x86 and sit on `fence.bpf.c` lines that hold no x86 code: BTF line info
+records each code line's number and text, so an added line would change the
+amd64 object's bytes although its code is the same. An arm64-only change must
+not add, remove or edit an x86 code line; CI's byte comparison catches it.
 CI rebuilds both objects in the pinned builder and requires them to match the
 committed bytes. `qualification/build.sh` honors `FENCE_ARCH` and cross-compiles
 the static probe for a foreign-architecture guest. Give the oracle guest more
