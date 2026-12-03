@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -32,7 +33,34 @@ const (
 	KernelCheckBPFLSM    = "bpf-lsm"
 	KernelCheckFtrace    = "ftrace"
 	KernelCheckLivepatch = "livepatch"
+	// KernelCheckMinRelease: the release is older than the architecture's
+	// floor (sharedProductMinRelease), or its version cannot be read.
+	KernelCheckMinRelease = "min-release"
 )
+
+// sharedProductMinRelease is the oldest kernel (major, minor) per
+// architecture: arm64 BPF trampolines, which BPF LSM and fentry/fexit
+// programs need, exist from 6.0. amd64 has none below the BTF and LSM
+// checks.
+var sharedProductMinRelease = map[string][2]int{"arm64": {6, 0}}
+
+// releaseVersion parses the leading "major.minor" of a kernel release.
+func releaseVersion(release string) (int, int, bool) {
+	major, rest, ok := strings.Cut(release, ".")
+	if !ok {
+		return 0, 0, false
+	}
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	maj, err1 := strconv.Atoi(major)
+	min, err2 := strconv.Atoi(rest[:end])
+	if err1 != nil || err2 != nil || end == 0 {
+		return 0, 0, false
+	}
+	return maj, min, true
+}
 
 // KernelCheckError is a failed kernel check: Check names it, Err is why. A
 // read failure is a failed check too, never a pass. SharedProductKernel,
@@ -66,7 +94,8 @@ func kernelCheckFailed(check string, err error) *KernelCheckError {
 // AdmitKernel runs the checks of the product kernel gate (SharedProductKernel)
 // on the running kernel, for the other BPF LSM sections of an agent: the
 // architecture is a product architecture (amd64 or arm64), the vmlinux BTF
-// sha256 is readable lowercase hex, the release is non-empty, the GNU
+// sha256 is readable lowercase hex, the release is non-empty (and 6.0 or
+// newer on arm64: sharedProductMinRelease), the GNU
 // build-id is lowercase hex, bpf is in the active LSM list, ftrace is
 // enabled and the kernel is not livepatched. Every kernel is admitted the
 // same way, on these checks; no build list is consulted. It returns the
@@ -97,6 +126,15 @@ func admitKernelIdentity(p sharedProductKernelProbe) (KernelIdentity, error) {
 	}
 	if release = strings.TrimSpace(release); release == "" {
 		return KernelIdentity{}, kernelCheckFailed(KernelCheckRelease, fmt.Errorf("empty kernel release"))
+	}
+	if floor, ok := sharedProductMinRelease[arch]; ok {
+		maj, min, ok := releaseVersion(release)
+		if !ok {
+			return KernelIdentity{}, kernelCheckFailed(KernelCheckMinRelease, fmt.Errorf("kernel release %q has no major.minor version; %s needs %d.%d or newer", release, arch, floor[0], floor[1]))
+		}
+		if maj < floor[0] || (maj == floor[0] && min < floor[1]) {
+			return KernelIdentity{}, kernelCheckFailed(KernelCheckMinRelease, fmt.Errorf("kernel %s is older than %d.%d, the oldest %s kernel with BPF trampolines (BPF LSM)", release, floor[0], floor[1], arch))
+		}
 	}
 	buildID, err := p.buildID()
 	if err != nil {

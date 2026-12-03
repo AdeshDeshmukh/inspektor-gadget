@@ -24,6 +24,15 @@ func TestAdmitKernel(t *testing.T) {
 			t.Fatalf("%s: %+v %v", k.release, got, err)
 		}
 	}
+	// arm64 from 6.0 passes the floor; amd64 has none.
+	for _, c := range []struct{ arch, release string }{{"arm64", "6.0.0"}, {"arm64", "6.1.0-rc1"}, {"arm64", "10.0"}, {"amd64", "5.4.0-1"}} {
+		k := arbitraryProductKernel()
+		k.arch, k.release = c.arch, c.release
+		useProductKernel(t, k)
+		if _, err := AdmitKernel(); err != nil {
+			t.Errorf("%s %s: %v", c.arch, c.release, err)
+		}
+	}
 	k := arbitraryProductKernel()
 	k.release = " 7.0.0-43-generic\n"
 	useProductKernel(t, k)
@@ -49,6 +58,9 @@ func TestAdmitKernel(t *testing.T) {
 		{"short BTF", func(k *fakeProductKernel) { k.digest = "ab" }, KernelCheckBTF},
 		{"release read failure", func(k *fakeProductKernel) { k.releaseErr = readErr }, KernelCheckRelease},
 		{"empty release", func(k *fakeProductKernel) { k.release = " " }, KernelCheckRelease},
+		{"arm64 before 6.0", func(k *fakeProductKernel) { k.arch, k.release = "arm64", "5.15.0-1051-aws" }, KernelCheckMinRelease},
+		{"arm64 5.19", func(k *fakeProductKernel) { k.arch, k.release = "arm64", "5.19.17" }, KernelCheckMinRelease},
+		{"arm64 release without version", func(k *fakeProductKernel) { k.arch, k.release = "arm64", "linux-aws" }, KernelCheckMinRelease},
 		{"build-id read failure", func(k *fakeProductKernel) { k.buildIDErr = readErr }, KernelCheckBuildID},
 		{"empty build-id", func(k *fakeProductKernel) { k.buildID = "" }, KernelCheckBuildID},
 		{"uppercase build-id", func(k *fakeProductKernel) { k.buildID = strings.ToUpper(k.buildID) }, KernelCheckBuildID},

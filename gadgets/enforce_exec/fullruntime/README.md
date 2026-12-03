@@ -221,7 +221,9 @@ on its probes (`SharedProductKernel`, re-run by `StartNode` and at image
 instantiation): `bpf` in the active LSM list, `ftrace_enabled=1`, no
 livepatch (`TAINT_LIVEPATCH` clear), and a readable identity (a
 lowercase-hex vmlinux BTF sha256, a non-empty release, a lowercase-hex GNU
-build-id). Anything else is refused. No kernel build list takes part in the
+build-id). On arm64 the release must also be 6.0 or newer (check
+`min-release`): arm64 BPF trampolines, which BPF LSM needs, start at 6.0.
+Anything else is refused. No kernel build list takes part in the
 admission: the node reads the identity of every kernel (the BTF sha256 of
 `/sys/kernel/btf/vmlinux`, the GNU build-id from `/sys/kernel/notes` and the
 release from `uname -r`), refuses one it cannot read, and reports it (status
@@ -480,8 +482,8 @@ The product kernel gate is exported for other BPF LSM sections
 - `SharedProductKernel() (KernelIdentity, error)`: the shared engine's
   product kernel gate on the running kernel, in order: architecture amd64 or
   arm64 (`KernelIdentity.Arch` is the running one), a
-  readable lowercase-hex BTF digest, a non-empty release, a lowercase-hex
-  build-id, then `bpf` in the active LSM list, `ftrace_enabled=1` and no
+  readable lowercase-hex BTF digest, a non-empty release (6.0 or newer on
+  arm64), a lowercase-hex build-id, then `bpf` in the active LSM list, `ftrace_enabled=1` and no
   livepatch. It returns the running identity (for status reporting). A
   refusal wraps both the `*KernelCheckError` (`errors.As`) and
   `ErrSharedNativeUnavailable`. `StartNode` and the product image admission
@@ -493,12 +495,46 @@ The product kernel gate is exported for other BPF LSM sections
   Call it at every status computation; it is never cached.
 
 Every failure is a `*KernelCheckError` whose `Check` names the failed check
-(`arch`, `btf`, `release`, `build-id`, `bpf-lsm`, `ftrace`, `livepatch`)
-and whose message gives the reason. A read failure is a failed check, never
+(`arch`, `btf`, `release`, `min-release`, `build-id`, `bpf-lsm`, `ftrace`,
+`livepatch`) and whose message gives the reason. A read failure is a failed check, never
 a pass. If `AdmitKernel` fails, the section must not load. If
 `CheckKernelRuntime` fails, the section is NotReady and counts as
 unprotected: ftrace off stops BPF trampolines, so it is detected, not
 guarded.
+
+### Load ordering on arm64 (`SE_SMP_MB`)
+
+The rule: a lockless read bracket over kernel or shared map memory (read a
+sequence or generation, read the fields, re-read it) needs its loads in
+program order, and so does a writer that publishes fields under a scope or
+serial word. x86 (TSO) keeps loads in order and stores in order, so a
+compiler barrier is enough there. arm64 may satisfy a later load before an
+earlier one, and BPF has no load-acquire before ~6.15 (these objects load on
+6.12), so `SE_SMP_MB()` (`full/se_order.h`) is a fetching atomic on a per-CPU
+word: BPF_FETCH atomics are fully ordered (the arm64 JIT emits `ldsetal`,
+checked on Graviton 6.12 and 6.18), and the per-CPU word shares no cache
+line. On x86 it is a compiler barrier. It is 0 when ordered and -1 when the
+per-CPU word cannot be looked up; every site then treats its fact as
+UNKNOWN or fails its operation, never as a pass. A new lockless bracket must
+use it at both ends; a missing fence is an arm64-only bug that x86 testing
+cannot find.
+
+Every site:
+
+| Site | Bracket | On a failed fence |
+|---|---|---|
+| `exec_map_cover` (`full/shared_exec_map.h`) | snapshot record fields read before the serial/phase re-check | cover inconsistent: retried or UNKNOWN |
+| `full_stdin_pipe`, twice (`full/stdio.h`, `FULL_STDIN_FENCE`) | `files->count` read, then the fd table, then the re-check | stdin fact UNKNOWN |
+| `real_owner_reach_step`, twice (`opaque_real_owner_child_candidate.bpf.c`) | `d_parent` read between the opening and closing `d_seq` reads | path fact UNKNOWN |
+| `real_owner_mount_event`, twice | the walk's reads between the two mount namespace `event` reads | path fact UNKNOWN |
+| `real_owner_fs_seq`, twice | `fs->seq` opening and closing reads | odd count: every path fact UNKNOWN |
+| `real_owner_prepare_image`, four times | the image snapshot copy between its serial checks (two), and the root-anchor copy between its scope checks (two, pairing with the publisher) | `image->known` or `anchor->known` 0 (UNKNOWN) |
+| `opaque_real_adopt_finish`, twice (`opaque_real_owner_product_publisher.h`) | writer: `scope = 0`, the anchor fields, then the new scope | adoption fails (`OPAQUE_REAL_CMD_INVARIANT`), anchor stays UNKNOWN |
+
+The exec restart fence (`../restartfence`) has the same rule for its
+`fence_state` / `fence_owner` pair (`arm_owner` and the exec check); it
+re-reads the state with a fully ordered atomic on the disagreeing path
+only, see its README.
 
 ### What the probes cannot prove
 
