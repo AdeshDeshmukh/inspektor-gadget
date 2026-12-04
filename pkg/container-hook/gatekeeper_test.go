@@ -227,6 +227,7 @@ func TestGatekeeperAllowsWhenParentNeverReplies(t *testing.T) {
 // After StalledAfter deadlines in a row the gatekeeper stops making each event
 // wait the full bound, until the parent answers one again.
 func TestGatekeeperStopsWaitingForAStalledWatcher(t *testing.T) {
+	hook := stallEndHook(t)
 	g, path := gkTestSetup(t)
 	g.startReceive(nil)
 	var reply atomic.Bool
@@ -259,14 +260,36 @@ func TestGatekeeperStopsWaitingForAStalledWatcher(t *testing.T) {
 		t.Fatal("the parent did not reply")
 	}
 	reply.Store(false)
-	// The gatekeeper reads that reply before the next event (it handles the
-	// socket first in each round), so it waits for the watcher again.
+	awaitStallEnd(t, hook)
 	require.GreaterOrEqual(t, timedOpen(t, path), gkTestBound*2/3, "the stall did not end on the watcher's reply")
+}
+
+// stallEndHook records the log, where the gatekeeper's lines are relayed.
+func stallEndHook(t *testing.T) *logtest.Hook {
+	hook := logtest.NewLocal(log.StandardLogger())
+	t.Cleanup(hook.Reset)
+	return hook
+}
+
+// awaitStallEnd waits until the gatekeeper has processed the reply that ends
+// the stall. In one poll round the gatekeeper reads up to 64 events before it
+// reads replies, so an open right after the reply may still be read first.
+func awaitStallEnd(t *testing.T, hook *logtest.Hook) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		for _, e := range hook.AllEntries() {
+			if strings.Contains(e.Message, "answers in time again") {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, time.Millisecond, "the gatekeeper did not end the stall")
 }
 
 // A reply after its event's bound does not end a stall: a slow watcher, or one
 // draining its backlog, would otherwise make new events wait again.
 func TestGatekeeperStallIgnoresLateReplies(t *testing.T) {
+	hook := stallEndHook(t)
 	g, path := gkTestSetup(t)
 	g.startReceive(nil)
 	var replyAfter atomic.Int64 // < 0: never reply
@@ -301,12 +324,16 @@ func TestGatekeeperStallIgnoresLateReplies(t *testing.T) {
 	awaitReply()
 	replyAfter.Store(-1)
 	require.Less(t, timedOpen(t, path), gkTestBound/2, "a late reply ended the stall")
+	for _, e := range hook.AllEntries() {
+		require.NotContains(t, e.Message, "answers in time again", "a late reply ended the stall")
+	}
 
 	// In time: the stall ends.
 	replyAfter.Store(0)
 	require.Less(t, timedOpen(t, path), gkTestBound/2)
 	awaitReply()
 	replyAfter.Store(-1)
+	awaitStallEnd(t, hook)
 	require.GreaterOrEqual(t, timedOpen(t, path), gkTestBound*2/3, "a reply in time did not end the stall")
 }
 
