@@ -849,12 +849,18 @@ func (s *state) recvDone() bool {
 			if slot.seq != seq {
 				continue // its slot was reused since
 			}
-			// The watcher of that group answers again, even if late or
-			// for an event already allowed: wait for it again.
-			if s.stalled(slot.group) {
-				logf("%s watcher answers again, waiting for it again", groupName(slot.group))
+			// A reply within its event's bound (also for one passed at
+			// once: its slot keeps the deadline) shows that the watcher
+			// of that group keeps up again: wait for it again. A late
+			// reply does not: a slow watcher, or one draining its
+			// backlog after a stall, would otherwise end the stall on
+			// every reply and make new events wait the full bound.
+			if slot.active || now() <= slot.deadline {
+				if s.stalled(slot.group) {
+					logf("%s watcher answers in time again, waiting for it again", groupName(slot.group))
+				}
+				s.misses[slot.group&1] = 0
 			}
-			s.misses[slot.group&1] = 0
 			if slot.active {
 				s.release(slot)
 				s.answered++

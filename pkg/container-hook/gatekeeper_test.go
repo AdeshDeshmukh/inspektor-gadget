@@ -264,6 +264,52 @@ func TestGatekeeperStopsWaitingForAStalledWatcher(t *testing.T) {
 	require.GreaterOrEqual(t, timedOpen(t, path), gkTestBound*2/3, "the stall did not end on the watcher's reply")
 }
 
+// A reply after its event's bound does not end a stall: a slow watcher, or one
+// draining its backlog, would otherwise make new events wait again.
+func TestGatekeeperStallIgnoresLateReplies(t *testing.T) {
+	g, path := gkTestSetup(t)
+	g.startReceive(nil)
+	var replyAfter atomic.Int64 // < 0: never reply
+	replyAfter.Store(-1)
+	replied := make(chan struct{}, 64)
+	go func() {
+		for ev := range g.pidCh {
+			ev.data.Close()
+			if d := time.Duration(replyAfter.Load()); d >= 0 {
+				time.Sleep(d)
+				g.done(ev.seq)
+				replied <- struct{}{}
+			}
+		}
+	}()
+	awaitReply := func() {
+		t.Helper()
+		select {
+		case <-replied:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the parent did not reply")
+		}
+	}
+
+	for i := 0; i < gatekeeper.StalledAfter; i++ {
+		require.GreaterOrEqual(t, timedOpen(t, path), gkTestBound*2/3, "open %d returned before the deadline", i)
+	}
+
+	// Late: the reply comes well after the event's bound.
+	replyAfter.Store(int64(2 * gkTestBound))
+	require.Less(t, timedOpen(t, path), gkTestBound/2)
+	awaitReply()
+	replyAfter.Store(-1)
+	require.Less(t, timedOpen(t, path), gkTestBound/2, "a late reply ended the stall")
+
+	// In time: the stall ends.
+	replyAfter.Store(0)
+	require.Less(t, timedOpen(t, path), gkTestBound/2)
+	awaitReply()
+	replyAfter.Store(-1)
+	require.GreaterOrEqual(t, timedOpen(t, path), gkTestBound*2/3, "a reply in time did not end the stall")
+}
+
 func TestGatekeeperAllowsWhenParentDoesNotEvenReceive(t *testing.T) {
 	_, path := gkTestSetup(t)
 	// No receive loop at all: events pile up in the socket, then it fills.
