@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -224,44 +223,122 @@ func TestGatekeeperAllowsWhenParentNeverReplies(t *testing.T) {
 	}
 }
 
+// stallProbe opens the watched file one open at a time and plays the parent's
+// watcher for the event that open causes, so each event gets exactly the
+// reply the test chose for it.
+type stallProbe struct {
+	t    *testing.T
+	g    *gatekeeperProc
+	path string
+}
+
+func newStallProbe(t *testing.T) *stallProbe {
+	g, path := gkTestSetup(t)
+	g.startReceive(nil)
+	return &stallProbe{t: t, g: g, path: path}
+}
+
+// noReply leaves the event unanswered.
+//
+// An event that waits holds its open for at least the bound, so "allowed at
+// once" is asserted as below the bound: a tighter limit fails on a loaded
+// runner, where even an open allowed at once can take 150ms.
+const noReply = time.Duration(-1)
+
+// open opens the file, takes the event it caused and answers it after
+// replyAfter (or never, with noReply), and returns how long the open blocked.
+func (p *stallProbe) open(replyAfter time.Duration) time.Duration {
+	p.t.Helper()
+	opened := openAsync(p.path)
+	select {
+	case ev := <-p.g.pidCh:
+		ev.data.Close()
+		if replyAfter >= 0 {
+			time.Sleep(replyAfter)
+			p.g.done(ev.seq)
+		}
+	case <-time.After(5 * time.Second):
+		p.t.Fatal("the open was not forwarded")
+	}
+	return awaitOpens(p.t, []<-chan openResult{opened}, 10*time.Second)[0]
+}
+
 // After StalledAfter deadlines in a row the gatekeeper stops making each event
 // wait the full bound, until the parent answers one again.
 func TestGatekeeperStopsWaitingForAStalledWatcher(t *testing.T) {
-	g, path := gkTestSetup(t)
-	g.startReceive(nil)
-	var reply atomic.Bool
-	replied := make(chan struct{}, 64)
-	go func() {
-		for ev := range g.pidCh {
-			ev.data.Close()
-			if reply.Load() {
-				g.done(ev.seq)
-				replied <- struct{}{}
-			}
-		}
-	}()
+	hook := logHook(t)
+	p := newStallProbe(t)
 
 	// Stalled: the first StalledAfter events each wait the bound.
 	for i := 0; i < gatekeeper.StalledAfter; i++ {
-		require.GreaterOrEqual(t, timedOpen(t, path), gkTestBound*2/3, "open %d returned before the deadline", i)
+		require.GreaterOrEqual(t, p.open(noReply), gkTestBound*2/3, "open %d returned before the deadline", i)
 	}
 	// Then the next ones are allowed at once.
 	for i := 0; i < 5; i++ {
-		require.Less(t, timedOpen(t, path), gkTestBound/2, "open %d still waited for the stalled watcher", i)
+		require.Less(t, p.open(noReply), gkTestBound, "open %d still waited for the stalled watcher", i)
 	}
 
-	// The watcher answers one of those already allowed events again.
-	reply.Store(true)
-	require.Less(t, timedOpen(t, path), gkTestBound/2)
-	select {
-	case <-replied:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the parent did not reply")
+	// The watcher answers an already allowed event, in time.
+	require.Less(t, p.open(0), gkTestBound)
+	awaitStallEnd(t, hook)
+	require.GreaterOrEqual(t, p.open(noReply), gkTestBound*2/3, "the stall did not end on the watcher's reply")
+}
+
+// logHook records the standard logger, where the gatekeeper's lines are
+// relayed, until the test ends; the logger's hooks are then restored.
+func logHook(t *testing.T) *logtest.Hook {
+	t.Helper()
+	l := log.StandardLogger()
+	prev := l.ReplaceHooks(make(log.LevelHooks))
+	cur := make(log.LevelHooks, len(prev))
+	for lvl, hooks := range prev {
+		cur[lvl] = append([]log.Hook(nil), hooks...)
 	}
-	reply.Store(false)
-	// The gatekeeper reads that reply before the next event (it handles the
-	// socket first in each round), so it waits for the watcher again.
-	require.GreaterOrEqual(t, timedOpen(t, path), gkTestBound*2/3, "the stall did not end on the watcher's reply")
+	l.ReplaceHooks(cur)
+	hook := new(logtest.Hook)
+	l.AddHook(hook)
+	t.Cleanup(func() { l.ReplaceHooks(prev) })
+	return hook
+}
+
+// awaitStallEnd waits until the gatekeeper has processed the reply that ends
+// the stall. In one poll round the gatekeeper reads up to 64 events before it
+// reads replies, so an open right after the reply may still be read first.
+func awaitStallEnd(t *testing.T, hook *logtest.Hook) {
+	t.Helper()
+	require.Eventually(t, func() bool { return stallEnded(hook) }, 5*time.Second, time.Millisecond,
+		"the gatekeeper did not end the stall")
+}
+
+func stallEnded(hook *logtest.Hook) bool {
+	for _, e := range hook.AllEntries() {
+		if strings.Contains(e.Message, "answers in time again") {
+			return true
+		}
+	}
+	return false
+}
+
+// A reply after its event's bound does not end a stall: a slow watcher, or one
+// draining its backlog, would otherwise make new events wait again.
+func TestGatekeeperStallIgnoresLateReplies(t *testing.T) {
+	hook := logHook(t)
+	p := newStallProbe(t)
+
+	for i := 0; i < gatekeeper.StalledAfter; i++ {
+		require.GreaterOrEqual(t, p.open(noReply), gkTestBound*2/3, "open %d returned before the deadline", i)
+	}
+
+	// Late: the reply comes well after the event's bound. The gatekeeper is
+	// idle by then, so it reads the reply before the next open.
+	require.Less(t, p.open(2*gkTestBound), gkTestBound)
+	require.Less(t, p.open(noReply), gkTestBound, "a late reply ended the stall")
+	require.False(t, stallEnded(hook), "a late reply ended the stall")
+
+	// In time: the stall ends.
+	require.Less(t, p.open(0), gkTestBound)
+	awaitStallEnd(t, hook)
+	require.GreaterOrEqual(t, p.open(noReply), gkTestBound*2/3, "a reply in time did not end the stall")
 }
 
 func TestGatekeeperAllowsWhenParentDoesNotEvenReceive(t *testing.T) {
@@ -393,8 +470,7 @@ func TestGatekeeperTriesTheNextCandidate(t *testing.T) {
 	embeddedGatekeeper = broken
 	t.Cleanup(func() { embeddedGatekeeper = prev })
 	t.Setenv(gatekeeperBinEnv, "")
-	hook := logtest.NewLocal(log.StandardLogger())
-	t.Cleanup(hook.Reset)
+	hook := logHook(t)
 
 	g := gkStart(t)
 	require.Equal(t, "/proc/self/exe", g.cmd.Path)

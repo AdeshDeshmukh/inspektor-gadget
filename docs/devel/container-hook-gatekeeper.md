@@ -58,10 +58,14 @@ one wait the full bound. Otherwise every runc call would wait 1s for the
 whole stall, and a Kubernetes exec probe with the default `timeoutSeconds: 1`
 would fail every time, so liveness probes would restart healthy containers
 after about 30s. The forwarded events are still processed when the watcher
-catches up (as late events are). The first reply from that watcher, for any
-event, even one already allowed, ends the stall, and its events wait again.
-A long stall therefore costs a few events the full bound, then nothing; a
-watcher that answers but always too late alternates between the two.
+catches up (as late events are). The first reply from that watcher within
+its event's bound (also for an event already allowed: it keeps its deadline)
+ends the stall, and its events wait again. Late replies do not (a reply to a
+still-pending event after its deadline counts as a missed deadline): a watcher that
+is alive but too slow, or one draining its backlog after a stall, would
+otherwise end the stall on every reply and make new events wait the full
+bound again. A long stall therefore costs a few events the full bound, then
+nothing.
 
 ## Process and cgroup
 
@@ -148,7 +152,7 @@ watcher that answers but always too late alternates between the two.
 | What fails | Result |
 |---|---|
 | Burst beyond the fd limit | The gatekeeper keeps at most `RLIMIT_NOFILE - 64` events pending (4096 normally) and allows the oldest early before reading another, so the kernel can always create the next event's fd (it answers `FAN_DENY` when it cannot) |
-| Hook stuck or slow | Events allowed at the bound; after 3 in a row, the group's events are allowed at once until the hook answers again (see Stalled watcher); those containers may be missed. If a watcher falls 1024 events behind, the hook drops further forwarded events and releases them at once. `Health` fails once a watcher spent 30s on one event while another waits for it |
+| Hook stuck or slow | Events allowed at the bound; after 3 in a row, the group's events are allowed at once until the hook answers one within its bound again (see Stalled watcher); those containers may be missed. If a watcher falls 1024 events behind, the hook drops further forwarded events and releases them at once. `Health` fails once a watcher spent 30s on one event while another waits for it |
 | A forwarded event arrives without its fd (`MSG_CTRUNC`, e.g. the hook is at `RLIMIT_NOFILE`) | The hook releases it at once, unprocessed (counted as `missing_fd`) |
 | Hook exits | Socket closes; the gatekeeper allows everything pending and exits |
 | Gatekeeper exits | The hook notices the process exit (not a socket EOF, which would only come after every queued message) and closes its fanotify fds; the kernel drops the marks and allows pending events. Detection stops, container lifecycle keeps working. `Health` fails until the notifier is recreated |
@@ -216,6 +220,6 @@ log:
   at most every 10s and only when a fail-open counter changed (`passed`:
   allowed at once because the watcher was stalled)
 - `container-hook gatekeeper: <group> watcher missed 3 deadlines in a row, ...`
-  and `... answers again, waiting for it again`
+  and `... answers in time again, waiting for it again`
 
 Upstream issue: inspektor-gadget/inspektor-gadget#5996.
