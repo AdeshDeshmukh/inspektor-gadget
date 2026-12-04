@@ -60,7 +60,8 @@ would fail every time, so liveness probes would restart healthy containers
 after about 30s. The forwarded events are still processed when the watcher
 catches up (as late events are). The first reply from that watcher within
 its event's bound (also for an event already allowed: it keeps its deadline)
-ends the stall, and its events wait again. Late replies do not: a watcher that
+ends the stall, and its events wait again. Late replies do not (a reply to a
+still-pending event after its deadline counts as a missed deadline): a watcher that
 is alive but too slow, or one draining its backlog after a stall, would
 otherwise end the stall on every reply and make new events wait the full
 bound again. A long stall therefore costs a few events the full bound, then

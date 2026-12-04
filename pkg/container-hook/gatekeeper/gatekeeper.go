@@ -854,12 +854,16 @@ func (s *state) recvDone() bool {
 			// of that group keeps up again: wait for it again. A late
 			// reply does not: a slow watcher, or one draining its
 			// backlog after a stall, would otherwise end the stall on
-			// every reply and make new events wait the full bound.
-			if slot.active || now() <= slot.deadline {
+			// every reply and make new events wait the full bound. An
+			// active event answered after its deadline (expire has not
+			// run yet this round) is a miss, as expire would count it.
+			if now() <= slot.deadline {
 				if s.stalled(slot.group) {
 					logf("%s watcher answers in time again, waiting for it again", groupName(slot.group))
 				}
 				s.misses[slot.group&1] = 0
+			} else if slot.active {
+				s.miss(slot.group)
 			}
 			if slot.active {
 				s.release(slot)
@@ -877,11 +881,16 @@ func (s *state) expire(now int64) {
 		if p := &s.pending[i]; p.active && p.deadline <= now {
 			s.release(p)
 			s.expired++
-			if s.misses[p.group&1]++; s.misses[p.group&1] == StalledAfter {
-				logf("%s watcher missed %d deadlines in a row, allowing its events at once until it answers again",
-					groupName(p.group), StalledAfter)
-			}
+			s.miss(p.group)
 		}
+	}
+}
+
+// miss records that an event of group reached its deadline unanswered.
+func (s *state) miss(group uint8) {
+	if s.misses[group&1]++; s.misses[group&1] == StalledAfter {
+		logf("%s watcher missed %d deadlines in a row, allowing its events at once until it answers again",
+			groupName(group), StalledAfter)
 	}
 }
 
