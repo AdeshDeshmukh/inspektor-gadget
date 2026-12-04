@@ -227,7 +227,7 @@ func TestGatekeeperAllowsWhenParentNeverReplies(t *testing.T) {
 // After StalledAfter deadlines in a row the gatekeeper stops making each event
 // wait the full bound, until the parent answers one again.
 func TestGatekeeperStopsWaitingForAStalledWatcher(t *testing.T) {
-	hook := stallEndHook(t)
+	hook := logHook(t)
 	g, path := gkTestSetup(t)
 	g.startReceive(nil)
 	var reply atomic.Bool
@@ -264,10 +264,20 @@ func TestGatekeeperStopsWaitingForAStalledWatcher(t *testing.T) {
 	require.GreaterOrEqual(t, timedOpen(t, path), gkTestBound*2/3, "the stall did not end on the watcher's reply")
 }
 
-// stallEndHook records the log, where the gatekeeper's lines are relayed.
-func stallEndHook(t *testing.T) *logtest.Hook {
-	hook := logtest.NewLocal(log.StandardLogger())
-	t.Cleanup(hook.Reset)
+// logHook records the standard logger, where the gatekeeper's lines are
+// relayed, until the test ends; the logger's hooks are then restored.
+func logHook(t *testing.T) *logtest.Hook {
+	t.Helper()
+	l := log.StandardLogger()
+	prev := l.ReplaceHooks(make(log.LevelHooks))
+	cur := make(log.LevelHooks, len(prev))
+	for lvl, hooks := range prev {
+		cur[lvl] = append([]log.Hook(nil), hooks...)
+	}
+	l.ReplaceHooks(cur)
+	hook := new(logtest.Hook)
+	l.AddHook(hook)
+	t.Cleanup(func() { l.ReplaceHooks(prev) })
 	return hook
 }
 
@@ -289,7 +299,7 @@ func awaitStallEnd(t *testing.T, hook *logtest.Hook) {
 // A reply after its event's bound does not end a stall: a slow watcher, or one
 // draining its backlog, would otherwise make new events wait again.
 func TestGatekeeperStallIgnoresLateReplies(t *testing.T) {
-	hook := stallEndHook(t)
+	hook := logHook(t)
 	g, path := gkTestSetup(t)
 	g.startReceive(nil)
 	var replyAfter atomic.Int64 // < 0: never reply
@@ -466,8 +476,7 @@ func TestGatekeeperTriesTheNextCandidate(t *testing.T) {
 	embeddedGatekeeper = broken
 	t.Cleanup(func() { embeddedGatekeeper = prev })
 	t.Setenv(gatekeeperBinEnv, "")
-	hook := logtest.NewLocal(log.StandardLogger())
-	t.Cleanup(hook.Reset)
+	hook := logHook(t)
 
 	g := gkStart(t)
 	require.Equal(t, "/proc/self/exe", g.cmd.Path)
