@@ -210,6 +210,11 @@ func TestInt64Gauge(t *testing.T) {
 	g2 := gauge2.(*int64Gauge)
 	require.Len(t, g2.gauges, 1, "Expected gauge2 to have 1 gauge")
 
+	// Record must forward to the providers' gauges, not to the nil embedded
+	// interface.
+	require.NotPanics(t, func() { gauge.Record(context.Background(), 1) })
+	require.NotPanics(t, func() { gauge2.Record(context.Background(), 1) })
+
 	// Unregister the provider
 	proxy.UnregisterProvider(provider)
 
@@ -240,6 +245,11 @@ func TestFloat64Gauge(t *testing.T) {
 	// Check that the gauge has metrics for the provider
 	g2 := gauge2.(*float64Gauge)
 	require.Len(t, g2.gauges, 1, "Expected gauge2 to have 1 gauge")
+
+	// Record must forward to the providers' gauges, not to the nil embedded
+	// interface.
+	require.NotPanics(t, func() { gauge.Record(context.Background(), 1.5) })
+	require.NotPanics(t, func() { gauge2.Record(context.Background(), 1.5) })
 
 	// Unregister the provider
 	proxy.UnregisterProvider(provider)

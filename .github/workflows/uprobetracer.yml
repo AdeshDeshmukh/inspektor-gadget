@@ -84,6 +84,16 @@ jobs:
             ./pkg/kfilefields ./pkg/operators/ebpf ./pkg/utils/syscalls
       - name: Vet
         run: go vet ./pkg/uprobetracer ./pkg/operators/ebpf ./pkg/utils/syscalls ./pkg/testing/gadgetrunner
+      - name: Container-hook gatekeeper tests (root)
+        # fanotify permission events and cgroup moves need root; the unit
+        # step above skips these. Run them against the re-executed test
+        # binary and against the dedicated gatekeeper binary.
+        run: |
+          tests='^(TestGatekeeper|TestHealth|TestReceive|TestRespond|TestStatus|TestSetGatekeeperBinary)'
+          go test -exec 'sudo -n' -race -count=1 -v -timeout=5m ./pkg/container-hook -run "$tests"
+          CGO_ENABLED=0 go build -buildvcs=false -o "$RUNNER_TEMP/ig-container-hook-gatekeeper" ./cmd/container-hook-gatekeeper
+          go test -exec "sudo -n env IG_CONTAINER_HOOK_GATEKEEPER_BIN=$RUNNER_TEMP/ig-container-hook-gatekeeper" \
+            -count=1 -v -timeout=5m ./pkg/container-hook -run "$tests"
       - name: Kernel symbol lookup and capture tests
         run: go test -exec 'sudo -n' -count=1 -v -timeout=5m ./pkg/uprobetracer -run '^(TestCachedSymbolKernelCapture|TestCachedSymbolMatchesCilium)$'
       - name: Build the fork CLI and native test gadgets

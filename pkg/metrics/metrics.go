@@ -438,8 +438,8 @@ type int64Gauge struct {
 	gauges map[metric.MeterProvider]metric.Int64Gauge
 }
 
-// Add adds the given value to all underlying gauges
-func (g *int64Gauge) Add(ctx context.Context, value int64, options ...metric.RecordOption) {
+// Record records the given value on all underlying gauges
+func (g *int64Gauge) Record(ctx context.Context, value int64, options ...metric.RecordOption) {
 	g.p.mu.RLock()
 	defer g.p.mu.RUnlock()
 	for _, gauge := range g.gauges {
@@ -454,8 +454,8 @@ type float64Gauge struct {
 	gauges map[metric.MeterProvider]metric.Float64Gauge
 }
 
-// Add adds the given value to all underlying gauges
-func (g *float64Gauge) Add(ctx context.Context, value float64, options ...metric.RecordOption) {
+// Record records the given value on all underlying gauges
+func (g *float64Gauge) Record(ctx context.Context, value float64, options ...metric.RecordOption) {
 	g.p.mu.RLock()
 	defer g.p.mu.RUnlock()
 	for _, gauge := range g.gauges {
