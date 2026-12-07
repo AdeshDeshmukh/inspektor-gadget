@@ -940,6 +940,14 @@ var lostDataTotal atomic.Uint64
 // ReportLostData by every data source in this process since it started. The
 // count never decreases. A caller that needs "was anything lost after time T"
 // reads it at T and compares it later.
+//
+// A sample is counted when its loss is reported, which can be after the loss
+// happened. LostDataCheckedAt gives the time up to which the losses its
+// checkers watch are in the count: for the eBPF operator, every ring buffer
+// loss recorded in a lost sample map before that time. It is the zero time,
+// so it covers nothing, while a perf buffer tracer runs or after one ran, and
+// ring buffers without a lost sample map report no losses at all. Read
+// LostDataCheckedAt before LostDataTotal.
 func LostDataTotal() uint64 {
 	return lostDataTotal.Load()
 }

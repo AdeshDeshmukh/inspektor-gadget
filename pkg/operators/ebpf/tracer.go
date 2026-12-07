@@ -20,7 +20,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -46,6 +45,10 @@ type Tracer struct {
 	mapType       ebpf.MapType
 	eventSize     uint32 // needed to trim trailing bytes when reading for perf event array
 	lostSampleMap *ebpf.Map
+	// lostChecker is registered by runTracer before receiveEvents starts, so
+	// datasource.LostDataCheckedAt never misses a running tracer. See
+	// registerLostDataChecker.
+	lostChecker   *datasource.LostDataChecker
 	ringbufReader *ringbuf.Reader
 	perfReader    *perf.Reader
 	slowBuf       []byte
@@ -124,6 +127,113 @@ func (i *ebpfInstance) populateTracer(t btf.Type, varName string) error {
 	return nil
 }
 
+// lostSampleMap is the part of *ebpf.Map that lostSamplePoller uses.
+type lostSampleMap interface {
+	Lookup(key, valueOut any) error
+}
+
+// lostSamplePoller reads the lost sample map of a ring buffer tracer.
+//
+// A ring buffer does not report lost samples itself. gadget_reserve_buf() and
+// gadget_output_buf() count them, per CPU, in a map declared for each ring
+// buffer; the eBPF side only ever increments those counters. The poller never
+// writes the map: it keeps the per-CPU values of its previous read and reports
+// the increase since then to the data source at once, without waiting for the
+// next ring buffer record. A loss that lands while the map is being read is in
+// the next read, so every increment is reported exactly once. Then the poller
+// sets its checker's checked time to the time taken just before the read, so
+// that datasource.LostDataCheckedAt can tell up to when the count is complete.
+type lostSamplePoller struct {
+	m       lostSampleMap
+	cpus    int
+	ds      datasource.DataSource
+	logger  logger.Logger
+	lossLog logger.Logger
+	checker *datasource.LostDataChecker
+	// prev holds the per-CPU values of the last successful read; nil before
+	// the first one, which is the same as all zero (the map starts at zero).
+	prev []uint64
+}
+
+// poll reads the lost sample map once and reports the sum of the per-CPU
+// increases since the previous successful read. A value below its previous one
+// can only mean the counter was reset or wrapped; its whole value is then
+// counted as new. If the read fails, poll reports nothing, keeps the previous
+// values and checked time, and returns the error; the loss is reported by the
+// next successful read.
+func (p *lostSamplePoller) poll() error {
+	cur := make([]uint64, p.cpus)
+	zero := uint32(0)
+
+	checkedAt := time.Now()
+	if err := p.m.Lookup(&zero, cur); err != nil {
+		p.logger.Warnf("getting lost samples: %v", err)
+		return err
+	}
+
+	sum := uint64(0)
+	for i, v := range cur {
+		prev := uint64(0)
+		if i < len(p.prev) {
+			prev = p.prev[i]
+		}
+		if v >= prev {
+			sum += v - prev
+		} else {
+			sum += v
+		}
+	}
+	p.prev = cur
+	if sum > 0 {
+		p.lossLog.Warnf("reading event: lost %d samples", sum)
+		p.ds.ReportLostData(sum)
+	}
+	p.checker.SetCheckedAt(checkedAt)
+	return nil
+}
+
+// run polls once at once, then on every tick until done is closed, then polls
+// a final time. It returns whether that final poll succeeded.
+func (p *lostSamplePoller) run(ticks <-chan time.Time, done <-chan struct{}) bool {
+	p.poll()
+	for {
+		select {
+		case <-done:
+			return p.poll() == nil
+		case <-ticks:
+		}
+		p.poll()
+	}
+}
+
+// stop ends the poller's coverage after run returned. If the final poll
+// succeeded, every loss up to the stop has been reported, and the checker is
+// unregistered. Otherwise the checker stays registered for the life of the
+// process, frozen at its last successful poll (or the zero time), so that
+// datasource.LostDataCheckedAt never claims completeness past it.
+func (p *lostSamplePoller) stop(finalPollOK bool) {
+	if finalPollOK {
+		p.checker.Unregister()
+		return
+	}
+	p.logger.Warnf("final read of lost samples failed: lost data is reported as checked only up to the last successful read for the rest of the process")
+}
+
+// ringbufRecordReader is the part of *ringbuf.Reader that newRingbufReadCb uses.
+type ringbufRecordReader interface {
+	ReadInto(*ringbuf.Record) error
+}
+
+// newRingbufReadCb returns the read callback of a ring buffer tracer. It always
+// returns 0 lost samples: ring buffer losses are reported by lostSamplePoller.
+func newRingbufReadCb(r ringbufRecordReader) func() ([]byte, uint64, error) {
+	var rec ringbuf.Record
+	return func() ([]byte, uint64, error) {
+		err := r.ReadInto(&rec)
+		return rec.RawSample, 0, err
+	}
+}
+
 func (t *Tracer) receiveEvents(gadgetCtx operators.GadgetContext, wg *sync.WaitGroup) error {
 	defer wg.Done()
 
@@ -136,62 +246,26 @@ func (t *Tracer) receiveEvents(gadgetCtx operators.GadgetContext, wg *sync.WaitG
 
 	switch t.mapType {
 	case ebpf.RingBuf:
-		var rec ringbuf.Record
-		lostSamples := uint64(0)
-
-		if t.lostSampleMap != nil {
+		if t.lostSampleMap != nil && t.lostChecker != nil {
+			p := &lostSamplePoller{
+				m:       t.lostSampleMap,
+				cpus:    cpus,
+				ds:      t.ds,
+				logger:  t.logger,
+				lossLog: gadgetCtx.Logger(),
+				checker: t.lostChecker,
+			}
 			lostSamplesDone := make(chan struct{})
-			readLostSamples := func() {
+			go func() {
 				defer close(lostSamplesDone)
 				ticker := time.NewTicker(time.Second)
 				defer ticker.Stop()
-				for {
-					select {
-					case <-t.done:
-						return
-					case <-ticker.C:
-					}
-
-					// Ring buffer does not report the number of lost samples. For this,
-					// we have a specific map, for each ring buffer, which store the
-					// number of lost samples when gadget_reserve_buf() is used.
-					// We periodically read this map to know the number of lost samples
-					// for this period. The next time the ring buffer will be read, the
-					// number of lost samples will be reported and reset until next period.
-					readValues := make([]uint64, cpus)
-					zeroValues := make([]uint64, cpus)
-					zero := uint32(0)
-
-					err := t.lostSampleMap.Lookup(&zero, readValues)
-					if err != nil {
-						t.logger.Warnf("getting lost samples: %v", err)
-
-						continue
-					}
-
-					err = t.lostSampleMap.Update(&zero, zeroValues, ebpf.UpdateExist)
-					if err != nil {
-						t.logger.Warnf("resetting lost samples: %v", err)
-
-						continue
-					}
-
-					sum := uint64(0)
-					for i := range readValues {
-						sum += readValues[i]
-					}
-					atomic.StoreUint64(&lostSamples, sum)
-				}
-			}
-
-			go readLostSamples()
+				p.stop(p.run(ticker.C, t.done))
+			}()
 			defer func() { <-lostSamplesDone }()
 		}
 
-		readCb = func() ([]byte, uint64, error) {
-			err := t.ringbufReader.ReadInto(&rec)
-			return rec.RawSample, atomic.SwapUint64(&lostSamples, 0), err
-		}
+		readCb = newRingbufReadCb(t.ringbufReader)
 	case ebpf.PerfEventArray:
 		var rec perf.Record
 		readCb = func() ([]byte, uint64, error) {
@@ -293,6 +367,29 @@ func (t *Tracer) close() {
 	})
 }
 
+// registerLostDataChecker registers the tracer's datasource.LostDataChecker,
+// before its reader goroutine starts. Until the tracer's first poll the checker
+// holds datasource.LostDataCheckedAt at the zero time.
+//
+//   - A ring buffer tracer with a lost sample map polls that map and advances
+//     its checker (see lostSamplePoller). It unregisters after a successful
+//     final poll; otherwise the checker stays frozen for the process's life.
+//   - A perf buffer tracer's checker never advances and is never unregistered.
+//     Perf buffer losses are only known when the reader reaches the records
+//     that carry them, and records still unread when the tracer stops are
+//     never counted, so no time can be claimed as complete for them: while a
+//     perf buffer tracer runs, and after it ran, LostDataCheckedAt is the zero
+//     time.
+//   - A ring buffer tracer without a lost sample map registers nothing: it has
+//     no way to see its losses at all.
+func (t *Tracer) registerLostDataChecker() {
+	switch {
+	case t.mapType == ebpf.RingBuf && t.lostSampleMap != nil,
+		t.mapType == ebpf.PerfEventArray:
+		t.lostChecker = datasource.RegisterLostDataChecker()
+	}
+}
+
 func (i *ebpfInstance) runTracer(gadgetCtx operators.GadgetContext, tracer *Tracer) error {
 	if tracer.mapName == "" {
 		return fmt.Errorf("tracer map name empty")
@@ -334,6 +431,8 @@ func (i *ebpfInstance) runTracer(gadgetCtx operators.GadgetContext, tracer *Trac
 			return err
 		}
 	}
+
+	tracer.registerLostDataChecker()
 
 	i.wg.Add(1)
 	go tracer.receiveEvents(gadgetCtx, &i.wg)
