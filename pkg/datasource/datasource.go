@@ -159,7 +159,8 @@ type DataSource interface {
 	// Alternatively, use EmitAndRelease() for packets.
 	Release(interface{})
 
-	// ReportLostData reports a number of lost data cases
+	// ReportLostData reports a number of lost samples; they are added to the
+	// process-wide count returned by LostDataTotal.
 	ReportLostData(lostSampleCount uint64)
 
 	// Dump dumps the content of Packet to a writer for debugging purposes

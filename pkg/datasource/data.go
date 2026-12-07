@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
@@ -930,8 +931,23 @@ func (ds *dataSource) Release(item interface{}) {
 	}
 }
 
+// lostDataTotal is the number of samples reported lost by every data source in
+// this process, for example by the eBPF operator when the kernel ring buffer or
+// perf buffer overflows.
+var lostDataTotal atomic.Uint64
+
+// LostDataTotal returns the number of samples reported lost through
+// ReportLostData by every data source in this process since it started. The
+// count never decreases. A caller that needs "was anything lost after time T"
+// reads it at T and compares it later.
+func LostDataTotal() uint64 {
+	return lostDataTotal.Load()
+}
+
+// ReportLostData adds ctr lost samples to the process-wide count read by
+// LostDataTotal.
 func (ds *dataSource) ReportLostData(ctr uint64) {
-	// TODO
+	lostDataTotal.Add(ctr)
 }
 
 func (ds *dataSource) IsRequestedField(fieldName string) bool {
