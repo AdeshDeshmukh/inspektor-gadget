@@ -435,6 +435,49 @@ func fastPings(t *testing.T) {
 	t.Cleanup(func() { gkPingInterval, gkPingMisses = interval, misses })
 }
 
+// watchAnswersUntilCleanup runs g.watchAnswers and, at cleanup, stops it and
+// waits for it to return, before fastPings restores the ping settings it reads.
+func watchAnswersUntilCleanup(t *testing.T, g *gatekeeperProc, onHung func(error)) {
+	stop := make(chan bool)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.watchAnswers(stop, onHung)
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		<-done
+	})
+}
+
+// A gatekeeper that answers every ping, each a little after the next one was
+// sent, is slow, not hung. No root needed: the answers are simulated and the
+// "gatekeeper" is a sleep process.
+func TestGatekeeperLateAnswersAreNotMisses(t *testing.T) {
+	fastPings(t)
+	cmd := exec.Command("sleep", "60")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	// sockClosed: ping and pending do nothing.
+	g := &gatekeeperProc{cmd: cmd, exited: make(chan struct{}), sockClosed: true}
+
+	answers := make(chan struct{})
+	go func() {
+		// Never the token of the latest ping (those start at 1).
+		defer close(answers)
+		tick := time.NewTicker(gkPingInterval)
+		defer tick.Stop()
+		for i := uint32(1000); i < 1000+uint32(8*gkPingMisses); i++ {
+			<-tick.C
+			g.pong.Store(i)
+		}
+	}()
+	hung := make(chan error, 1)
+	watchAnswersUntilCleanup(t, g, func(err error) { hung <- err })
+	<-answers
+	require.Empty(t, hung, "a gatekeeper answering late, but every round, counted as hung")
+}
+
 func TestGatekeeperAnswersPings(t *testing.T) {
 	g, _ := gkTestSetup(t)
 	g.startReceive(nil)
@@ -454,8 +497,6 @@ func TestGatekeeperHangIsDetectedAndKilled(t *testing.T) {
 	// release the opens in time.
 	env := gkTestSetupEnv(t, 10*time.Second)
 	g := env.g
-	stop := make(chan bool)
-	t.Cleanup(func() { close(stop) })
 	g.startReceive(nil)
 	go func() {
 		// A watcher that never replies: the opens wait on the gatekeeper.
@@ -465,7 +506,7 @@ func TestGatekeeperHangIsDetectedAndKilled(t *testing.T) {
 	}()
 
 	hung := make(chan error, 1)
-	go g.watchAnswers(stop, func(err error) {
+	watchAnswersUntilCleanup(t, g, func(err error) {
 		// What ContainerNotifier.onGatekeeperLost does.
 		env.runtimeNotify.File.Close()
 		env.pidNotify.File.Close()
@@ -504,11 +545,9 @@ func TestGatekeeperHangIsDetectedAndKilled(t *testing.T) {
 func TestGatekeeperPingsWithABacklogAreNotMissed(t *testing.T) {
 	fastPings(t)
 	g, path := gkTestSetup(t)
-	stop := make(chan bool)
-	t.Cleanup(func() { close(stop) })
 	// No receive loop: what the gatekeeper sends stays queued.
 	hung := make(chan error, 1)
-	go g.watchAnswers(stop, func(err error) { hung <- err })
+	watchAnswersUntilCleanup(t, g, func(err error) { hung <- err })
 	timedOpen(t, path) // forwarded, allowed at its deadline
 	awaitForwarded(t, g)
 	time.Sleep(time.Duration(4*gkPingMisses) * gkPingInterval)

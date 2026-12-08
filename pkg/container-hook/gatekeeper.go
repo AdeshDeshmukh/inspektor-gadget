@@ -548,9 +548,14 @@ func (g *gatekeeperProc) watchExit(stop <-chan bool, onLost func(error)) {
 // watchAnswers pings the gatekeeper until stop or its exit. A gatekeeper that
 // hangs without exiting (stopped, or stuck in the kernel) keeps its copies of
 // the fanotify groups, so runc waits on it while watchExit sees nothing. After
-// gkPingMisses pings in a row without an answer, onHung runs (it closes our
-// copies of the groups) and the gatekeeper is killed, which closes its copies:
-// the kernel then allows everything pending.
+// gkPingMisses rounds in a row without any answer, the gatekeeper is killed,
+// which closes its copies, and onHung runs (it closes ours): the kernel then
+// allows everything pending. The kill comes first, since onHung may block (it
+// logs).
+//
+// Any answer since the last round counts, not only one to the latest ping: a
+// gatekeeper that answers every ping a little after the next one was sent is
+// slow, not hung.
 //
 // A ping is not counted as missed while a message from the gatekeeper waits
 // in our socket: then receive is behind (we are slow, e.g. CPU-throttled), not
@@ -560,7 +565,7 @@ func (g *gatekeeperProc) watchExit(stop <-chan bool, onLost func(error)) {
 func (g *gatekeeperProc) watchAnswers(stop <-chan bool, onHung func(error)) {
 	t := time.NewTicker(gkPingInterval)
 	defer t.Stop()
-	var token uint32
+	var token, seen uint32
 	misses := 0
 	for {
 		select {
@@ -570,16 +575,18 @@ func (g *gatekeeperProc) watchAnswers(stop <-chan bool, onHung func(error)) {
 			return
 		case <-t.C:
 		}
+		pong := g.pong.Load()
 		switch {
-		case token == 0 || g.pong.Load() == token:
+		case token == 0 || pong != seen:
+			seen = pong
 			misses = 0
 		case g.pending():
 		default:
 			misses++
 		}
 		if misses >= gkPingMisses {
-			onHung(fmt.Errorf("gatekeeper did not answer %d pings in a row, %s apart; killed it", misses, gkPingInterval))
 			_ = g.cmd.Process.Kill()
+			onHung(fmt.Errorf("gatekeeper did not answer %d pings in a row, %s apart; killed it", misses, gkPingInterval))
 			return
 		}
 		if token++; token == 0 {

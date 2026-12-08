@@ -46,10 +46,12 @@ shows that loop runs. Protocol version 2 added the ping.
 
 A gatekeeper that hangs without exiting (stopped, or stuck in the kernel)
 keeps its copies of the fanotify fds, so runc would wait on it and its exit
-would never be noticed. After 5 pings in a row without an answer (about 10s),
-the hook treats it as lost: it closes its own fanotify fds and kills the
-gatekeeper, which closes the gatekeeper's; the kernel then allows everything
-pending. `Health` fails from then on, as for an exit.
+would never be noticed. After 5 rounds in a row without any answer (about
+10s), the hook treats it as lost: it kills the gatekeeper, which closes the
+gatekeeper's fanotify fds, and closes its own; the kernel then allows
+everything pending. `Health` fails from then on, as for an exit. Any answer
+since the previous round counts, not only one to the latest ping: a
+gatekeeper that answers each ping a little late is slow, not hung.
 
 The hook is often the slow side, so two cases do not count as a missed ping:
 
@@ -177,7 +179,7 @@ nothing.
 | A forwarded event arrives without its fd (`MSG_CTRUNC`, e.g. the hook is at `RLIMIT_NOFILE`) | The hook releases it at once, unprocessed (counted as `missing_fd`) |
 | Hook exits | Socket closes; the gatekeeper allows everything pending and exits |
 | Gatekeeper exits | The hook notices the process exit (not a socket EOF, which would only come after every queued message) and closes its fanotify fds; the kernel drops the marks and allows pending events. Detection stops, container lifecycle keeps working. `Health` fails until the notifier is recreated |
-| Gatekeeper hangs without exiting | After 5 pings in a row without an answer (about 10s), the hook closes its fanotify fds and kills the gatekeeper; the kernel allows pending events. Detection stops, `Health` fails as for an exit (see Ping). A gatekeeper frozen by the cgroup v1 freezer cannot be killed until it is thawed; it only shares a cgroup with the hook when it could not leave it (`cgroup{state="shared"}`) |
+| Gatekeeper hangs without exiting | After 5 ping rounds in a row without any answer (about 10s), the hook kills the gatekeeper and closes its fanotify fds; the kernel allows pending events. Detection stops, `Health` fails as for an exit (see Ping). A gatekeeper frozen by the cgroup v1 freezer cannot be killed until it is thawed; it only shares a cgroup with the hook when it could not leave it (`cgroup{state="shared"}`) |
 | Gatekeeper killed while the hook is also stalled | Our copies of the fanotify fds keep the groups alive, so events the gatekeeper had read stay pending until the hook's exit watcher runs and closes them. This is the one case the gatekeeper cannot bound |
 | A gatekeeper candidate cannot start, is not ready within 30s, or speaks another protocol version | It is killed and the next candidate is tried |
 | No candidate becomes ready | The hook answers in-process, without a deadline, and logs a warning. Mode `in-process`; `Health` does not fail, since a restart does not change it |
