@@ -557,6 +557,9 @@ func (g *gatekeeperProc) watchExit(stop <-chan bool, onLost func(error)) {
 // gatekeeper that answers every ping a little after the next one was sent is
 // slow, not hung.
 //
+// Before the kill it looks once more, half an interval later: receive may have
+// taken a pong from the socket without having published it yet.
+//
 // A ping is not counted as missed while a message from the gatekeeper waits
 // in our socket: then receive is behind (we are slow, e.g. CPU-throttled), not
 // the gatekeeper, and the pong may be queued behind events. A stall of this
@@ -575,19 +578,36 @@ func (g *gatekeeperProc) watchAnswers(stop <-chan bool, onHung func(error)) {
 			return
 		case <-t.C:
 		}
+		// The socket first, then the token: a pong that left the socket
+		// before the check has been, or is being, published.
+		pending := g.pending()
 		pong := g.pong.Load()
 		switch {
 		case token == 0 || pong != seen:
 			seen = pong
 			misses = 0
-		case g.pending():
+		case pending:
 		default:
 			misses++
 		}
 		if misses >= gkPingMisses {
-			_ = g.cmd.Process.Kill()
-			onHung(fmt.Errorf("gatekeeper did not answer %d pings in a row, %s apart; killed it", misses, gkPingInterval))
-			return
+			// A pong receive took from the socket but has not published
+			// yet looks like silence: look once more after a moment.
+			select {
+			case <-stop:
+				return
+			case <-g.exited:
+				return
+			case <-time.After(gkPingInterval / 2):
+			}
+			if g.pending() || g.pong.Load() != seen {
+				seen = g.pong.Load()
+				misses = 0
+			} else {
+				_ = g.cmd.Process.Kill()
+				onHung(fmt.Errorf("gatekeeper did not answer %d pings in a row, %s apart; killed it", misses, gkPingInterval))
+				return
+			}
 		}
 		if token++; token == 0 {
 			token = 1

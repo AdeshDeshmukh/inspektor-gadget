@@ -478,6 +478,41 @@ func TestGatekeeperLateAnswersAreNotMisses(t *testing.T) {
 	require.Empty(t, hung, "a gatekeeper answering late, but every round, counted as hung")
 }
 
+// A pong receive publishes only after the last missed round, as when it took
+// the pong from the socket just before the round's check: the look before the
+// kill must see it. No root needed: the pings go to a socket pair, the pong is
+// simulated and the "gatekeeper" is a sleep process.
+func TestGatekeeperPongPublishedBeforeTheKillCounts(t *testing.T) {
+	interval, misses := gkPingInterval, gkPingMisses
+	// Wide enough that the pong lands inside the look before the kill.
+	gkPingInterval, gkPingMisses = 400*time.Millisecond, 2
+	t.Cleanup(func() { gkPingInterval, gkPingMisses = interval, misses })
+	cmd := exec.Command("sleep", "60")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { unix.Close(fds[1]) })
+	g := &gatekeeperProc{cmd: cmd, sock: fds[0], exited: make(chan struct{})}
+	t.Cleanup(g.closeSock)
+
+	hung := make(chan error, 1)
+	watchAnswersUntilCleanup(t, g, func(err error) { hung <- err })
+	// Ping 1 starts the count; the rounds after pings 1 and 2 miss, and the
+	// second reaches gkPingMisses one interval after ping 2. The look before
+	// the kill follows half an interval later: publish in between.
+	buf := make([]byte, 64)
+	for i := 0; i < gkPingMisses; i++ {
+		_, err := unix.Read(fds[1], buf)
+		require.NoError(t, err)
+	}
+	time.Sleep(gkPingInterval + gkPingInterval/4)
+	g.pong.Store(1)
+	time.Sleep(gkPingInterval)
+	require.Empty(t, hung, "a pong published before the kill was not counted")
+	require.Nil(t, cmd.ProcessState, "the gatekeeper was killed")
+}
+
 func TestGatekeeperAnswersPings(t *testing.T) {
 	g, _ := gkTestSetup(t)
 	g.startReceive(nil)

@@ -60,6 +60,9 @@ The hook is often the slow side, so two cases do not count as a missed ping:
 - the hook itself did not run: the ping timer drops the ticks it missed, so
   declaring a hang takes 5 rounds of the hook running.
 
+Before the kill the hook looks once more, half an interval later: the receive
+loop may have taken an answer from the socket without having recorded it yet.
+
 ## Bounds
 
 | Group | Bound | Set by |
