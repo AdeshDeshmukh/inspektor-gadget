@@ -428,6 +428,167 @@ func TestGatekeeperLossClosesTheGroupsPromptly(t *testing.T) {
 	require.Less(t, timedOpen(t, env.path), 100*time.Millisecond, "the group must be gone")
 }
 
+// fastPings shortens the ping interval for one test.
+func fastPings(t *testing.T) {
+	interval, misses := gkPingInterval, gkPingMisses
+	gkPingInterval, gkPingMisses = 50*time.Millisecond, 3
+	t.Cleanup(func() { gkPingInterval, gkPingMisses = interval, misses })
+}
+
+// watchAnswersUntilCleanup runs g.watchAnswers and, at cleanup, stops it and
+// waits for it to return, before fastPings restores the ping settings it reads.
+func watchAnswersUntilCleanup(t *testing.T, g *gatekeeperProc, onHung func(error)) {
+	stop := make(chan bool)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.watchAnswers(stop, onHung)
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		<-done
+	})
+}
+
+// A gatekeeper that answers every ping, each a little after the next one was
+// sent, is slow, not hung. No root needed: the answers are simulated and the
+// "gatekeeper" is a sleep process.
+func TestGatekeeperLateAnswersAreNotMisses(t *testing.T) {
+	fastPings(t)
+	cmd := exec.Command("sleep", "60")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	// sockClosed: ping and pending do nothing.
+	g := &gatekeeperProc{cmd: cmd, exited: make(chan struct{}), sockClosed: true}
+
+	answers := make(chan struct{})
+	go func() {
+		// Never the token of the latest ping (those start at 1).
+		defer close(answers)
+		tick := time.NewTicker(gkPingInterval)
+		defer tick.Stop()
+		for i := uint32(1000); i < 1000+uint32(8*gkPingMisses); i++ {
+			<-tick.C
+			g.pong.Store(i)
+		}
+	}()
+	hung := make(chan error, 1)
+	watchAnswersUntilCleanup(t, g, func(err error) { hung <- err })
+	<-answers
+	require.Empty(t, hung, "a gatekeeper answering late, but every round, counted as hung")
+}
+
+// A pong receive publishes only after the last missed round, as when it took
+// the pong from the socket just before the round's check: the look before the
+// kill must see it. No root needed: the pings go to a socket pair, the pong is
+// simulated and the "gatekeeper" is a sleep process.
+func TestGatekeeperPongPublishedBeforeTheKillCounts(t *testing.T) {
+	interval, misses := gkPingInterval, gkPingMisses
+	// Wide enough that the pong lands inside the look before the kill.
+	gkPingInterval, gkPingMisses = 400*time.Millisecond, 2
+	t.Cleanup(func() { gkPingInterval, gkPingMisses = interval, misses })
+	cmd := exec.Command("sleep", "60")
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { unix.Close(fds[1]) })
+	g := &gatekeeperProc{cmd: cmd, sock: fds[0], exited: make(chan struct{})}
+	t.Cleanup(g.closeSock)
+
+	hung := make(chan error, 1)
+	watchAnswersUntilCleanup(t, g, func(err error) { hung <- err })
+	// Ping 1 starts the count; the rounds after pings 1 and 2 miss, and the
+	// second reaches gkPingMisses one interval after ping 2. The look before
+	// the kill follows half an interval later: publish in between.
+	buf := make([]byte, 64)
+	for i := 0; i < gkPingMisses; i++ {
+		_, err := unix.Read(fds[1], buf)
+		require.NoError(t, err)
+	}
+	time.Sleep(gkPingInterval + gkPingInterval/4)
+	g.pong.Store(1)
+	time.Sleep(gkPingInterval)
+	require.Empty(t, hung, "a pong published before the kill was not counted")
+	require.Nil(t, cmd.ProcessState, "the gatekeeper was killed")
+}
+
+func TestGatekeeperAnswersPings(t *testing.T) {
+	g, _ := gkTestSetup(t)
+	g.startReceive(nil)
+	for token := uint32(1); token <= 3; token++ {
+		g.ping(token)
+		require.Eventually(t, func() bool { return g.pong.Load() == token },
+			2*time.Second, 5*time.Millisecond, "ping %d not answered", token)
+	}
+}
+
+// A gatekeeper that hangs without exiting keeps its copies of the groups, so
+// only killing it releases the opens it holds. SIGSTOP stands in for a hang:
+// the gatekeeper cannot ignore it.
+func TestGatekeeperHangIsDetectedAndKilled(t *testing.T) {
+	fastPings(t)
+	// A bound far above the assertion window: only the hang handling can
+	// release the opens in time.
+	env := gkTestSetupEnv(t, 10*time.Second)
+	g := env.g
+	g.startReceive(nil)
+	go func() {
+		// A watcher that never replies: the opens wait on the gatekeeper.
+		for ev := range g.pidCh {
+			ev.data.Close()
+		}
+	}()
+
+	hung := make(chan error, 1)
+	watchAnswersUntilCleanup(t, g, func(err error) {
+		// What ContainerNotifier.onGatekeeperLost does.
+		env.runtimeNotify.File.Close()
+		env.pidNotify.File.Close()
+		hung <- err
+	})
+	// Answered pings first: no false alarm while it runs.
+	time.Sleep(10 * gkPingInterval)
+	require.Empty(t, hung, "a running gatekeeper counted as hung")
+
+	opens := make([]<-chan openResult, 4)
+	for i := range opens {
+		opens[i] = openAsync(env.path)
+	}
+	require.Eventually(t, func() bool { return g.received.Load() > 0 }, 5*time.Second, 5*time.Millisecond)
+	start := time.Now()
+	require.NoError(t, g.cmd.Process.Signal(syscall.SIGSTOP))
+
+	select {
+	case err := <-hung:
+		require.ErrorContains(t, err, "did not answer")
+	case <-time.After(5 * time.Second):
+		t.Fatal("hung gatekeeper not detected")
+	}
+	select {
+	case <-g.exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("hung gatekeeper not killed")
+	}
+	awaitOpens(t, opens, 2*time.Second)
+	require.Less(t, time.Since(start), 5*time.Second)
+	require.Less(t, timedOpen(t, env.path), 100*time.Millisecond, "the group must be gone")
+}
+
+// While gatekeeper messages wait in our socket, we are the slow side: the
+// pong may be queued behind them, so no ping counts as missed.
+func TestGatekeeperPingsWithABacklogAreNotMissed(t *testing.T) {
+	fastPings(t)
+	g, path := gkTestSetup(t)
+	// No receive loop: what the gatekeeper sends stays queued.
+	hung := make(chan error, 1)
+	watchAnswersUntilCleanup(t, g, func(err error) { hung <- err })
+	timedOpen(t, path) // forwarded, allowed at its deadline
+	awaitForwarded(t, g)
+	time.Sleep(time.Duration(4*gkPingMisses) * gkPingInterval)
+	require.Empty(t, hung, "a backlog on our side counted as a hung gatekeeper")
+}
+
 // A gatekeeper that speaks another protocol is refused before any mark.
 func TestGatekeeperRefusesAnotherProtocolVersion(t *testing.T) {
 	if os.Geteuid() != 0 {

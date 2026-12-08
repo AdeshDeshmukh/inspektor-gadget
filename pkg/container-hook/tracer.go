@@ -578,6 +578,11 @@ func (n *ContainerNotifier) install() error {
 				defer n.wg.Done()
 				gk.watchExit(n.done, n.onGatekeeperLost)
 			}()
+			n.wg.Add(1)
+			go func() {
+				defer n.wg.Done()
+				gk.watchAnswers(n.done, n.onGatekeeperLost)
+			}()
 		}
 	}
 

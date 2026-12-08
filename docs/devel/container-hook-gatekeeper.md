@@ -37,6 +37,32 @@ done with it, or when the bound expires, whichever comes first.
 The hook never reads or answers the fanotify groups itself while a gatekeeper
 runs.
 
+### Ping
+
+Every 2s the hook pings the gatekeeper over the same socket: a done message
+with sequence number 0 (event sequence numbers skip it), followed by a token.
+The gatekeeper answers from the loop that answers the events, so an answer
+shows that loop runs. Protocol version 2 added the ping.
+
+A gatekeeper that hangs without exiting (stopped, or stuck in the kernel)
+keeps its copies of the fanotify fds, so runc would wait on it and its exit
+would never be noticed. After 5 rounds in a row without any answer (about
+10s), the hook treats it as lost: it kills the gatekeeper, which closes the
+gatekeeper's fanotify fds, and closes its own; the kernel then allows
+everything pending. `Health` fails from then on, as for an exit. Any answer
+since the previous round counts, not only one to the latest ping: a
+gatekeeper that answers each ping a little late is slow, not hung.
+
+The hook is often the slow side, so two cases do not count as a missed ping:
+
+- a message from the gatekeeper waits unread in the hook's socket (the answer
+  may be queued behind events the hook has not received yet);
+- the hook itself did not run: the ping timer drops the ticks it missed, so
+  declaring a hang takes 5 rounds of the hook running.
+
+Before the kill the hook looks once more, half an interval later: the receive
+loop may have taken an answer from the socket without having recorded it yet.
+
 ## Bounds
 
 | Group | Bound | Set by |
@@ -156,6 +182,7 @@ nothing.
 | A forwarded event arrives without its fd (`MSG_CTRUNC`, e.g. the hook is at `RLIMIT_NOFILE`) | The hook releases it at once, unprocessed (counted as `missing_fd`) |
 | Hook exits | Socket closes; the gatekeeper allows everything pending and exits |
 | Gatekeeper exits | The hook notices the process exit (not a socket EOF, which would only come after every queued message) and closes its fanotify fds; the kernel drops the marks and allows pending events. Detection stops, container lifecycle keeps working. `Health` fails until the notifier is recreated |
+| Gatekeeper hangs without exiting | After 5 ping rounds in a row without any answer (about 10s), the hook kills the gatekeeper and closes its fanotify fds; the kernel allows pending events. Detection stops, `Health` fails as for an exit (see Ping). A gatekeeper frozen by the cgroup v1 freezer cannot be killed until it is thawed; it only shares a cgroup with the hook when it could not leave it (`cgroup{state="shared"}`) |
 | Gatekeeper killed while the hook is also stalled | Our copies of the fanotify fds keep the groups alive, so events the gatekeeper had read stay pending until the hook's exit watcher runs and closes them. This is the one case the gatekeeper cannot bound |
 | A gatekeeper candidate cannot start, is not ready within 30s, or speaks another protocol version | It is killed and the next candidate is tried |
 | No candidate becomes ready | The hook answers in-process, without a deadline, and logs a warning. Mode `in-process`; `Health` does not fail, since a restart does not change it |
@@ -172,7 +199,8 @@ created by `NewContainerNotifier` (embedders using the container collection
 have no handle on the notifier). It fails only on conditions that leave the
 node working but container detection broken, and that a restart fixes:
 
-- the gatekeeper was lost while running;
+- the gatekeeper was lost while running: it exited, or stopped answering
+  pings and was killed;
 - a watcher has spent more than 30s on one event while another waits for it
   (in-process, without the second condition: the event it holds blocks runc).
   A slow handler with nothing waiting, an idle watcher, or a burst of drops
