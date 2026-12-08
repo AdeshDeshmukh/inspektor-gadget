@@ -38,16 +38,10 @@ import (
 // tracepoint runs only on CPUs where the tracepoint has a perf event, and
 // cilium/ebpf opens it on CPU 0 only. The container hook then missed every
 // container whose runtime ran on another CPU. The test runs the execve on the
-// last CPU, so it fails on such a kernel if ig_execve_e is attached to the
-// tracepoint again.
+// highest allowed CPU other than 0, so it fails on such a kernel if
+// ig_execve_e is attached to the tracepoint again.
 func TestExecveEntryRecordsOnEveryCPU(t *testing.T) {
 	utils.RequireRoot(t)
-
-	ncpu := runtime.NumCPU()
-	if ncpu < 2 {
-		t.Skip("needs at least 2 CPUs to run the execve on a CPU other than 0")
-	}
-	cpu := ncpu - 1
 
 	spec, err := loadExecruntime()
 	require.NoError(t, err)
@@ -76,8 +70,25 @@ func TestExecveEntryRecordsOnEveryCPU(t *testing.T) {
 	copyFile(t, "/bin/true", bin)
 
 	// The child inherits the CPU affinity of the thread that forks it.
+	// The thread is never unlocked: when the test goroutine exits, Go
+	// terminates the locked thread, so the narrowed affinity does not leak
+	// into later tests.
 	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	// Pick from the allowed mask, not runtime.NumCPU(): in a cgroup that
+	// allows CPUs {4,5}, NumCPU is 2 and CPU 1 is not allowed.
+	var allowed unix.CPUSet
+	require.NoError(t, unix.SchedGetaffinity(0, &allowed))
+	cpu := -1
+	// 1024 is CPU_SETSIZE, the size of unix.CPUSet.
+	for c := 1023; c > 0; c-- {
+		if allowed.IsSet(c) {
+			cpu = c
+			break
+		}
+	}
+	if cpu < 0 {
+		t.Skip("needs an allowed CPU other than 0 to run the execve on")
+	}
 	var set unix.CPUSet
 	set.Set(cpu)
 	require.NoError(t, unix.SchedSetaffinity(0, &set))
