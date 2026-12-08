@@ -164,6 +164,14 @@ const (
 	gkExitTimeout = 5 * time.Second
 )
 
+// The gatekeeper is pinged every gkPingInterval. After gkPingMisses pings in a
+// row without an answer it counts as hung (see watchAnswers): about 10s. Vars
+// so tests can shorten them.
+var (
+	gkPingInterval = 2 * time.Second
+	gkPingMisses   = 5
+)
+
 type gatekeeperProc struct {
 	cmd *exec.Cmd
 	// sock never changes. It is closed only once receive has returned (or
@@ -188,6 +196,8 @@ type gatekeeperProc struct {
 	dropped   atomic.Uint64
 	missingFd atomic.Uint64
 	late      atomic.Uint64
+	// pong is the token of the last ping the gatekeeper answered.
+	pong atomic.Uint32
 
 	sendMu    sync.Mutex
 	closeOnce sync.Once
@@ -535,6 +545,73 @@ func (g *gatekeeperProc) watchExit(stop <-chan bool, onLost func(error)) {
 	}
 }
 
+// watchAnswers pings the gatekeeper until stop or its exit. A gatekeeper that
+// hangs without exiting (stopped, or stuck in the kernel) keeps its copies of
+// the fanotify groups, so runc waits on it while watchExit sees nothing. After
+// gkPingMisses pings in a row without an answer, onHung runs (it closes our
+// copies of the groups) and the gatekeeper is killed, which closes its copies:
+// the kernel then allows everything pending.
+//
+// A ping is not counted as missed while a message from the gatekeeper waits
+// in our socket: then receive is behind (we are slow, e.g. CPU-throttled), not
+// the gatekeeper, and the pong may be queued behind events. A stall of this
+// process does not count either: the ticker drops the ticks it missed, so it
+// takes gkPingMisses rounds of this process running to declare a hang.
+func (g *gatekeeperProc) watchAnswers(stop <-chan bool, onHung func(error)) {
+	t := time.NewTicker(gkPingInterval)
+	defer t.Stop()
+	var token uint32
+	misses := 0
+	for {
+		select {
+		case <-stop:
+			return
+		case <-g.exited:
+			return
+		case <-t.C:
+		}
+		switch {
+		case token == 0 || g.pong.Load() == token:
+			misses = 0
+		case g.pending():
+		default:
+			misses++
+		}
+		if misses >= gkPingMisses {
+			onHung(fmt.Errorf("gatekeeper did not answer %d pings in a row, %s apart; killed it", misses, gkPingInterval))
+			_ = g.cmd.Process.Kill()
+			return
+		}
+		if token++; token == 0 {
+			token = 1
+		}
+		g.ping(token)
+	}
+}
+
+// ping sends a ping with token. Like done, it never blocks: a ping the
+// gatekeeper's full socket cannot take is a missed one.
+func (g *gatekeeperProc) ping(token uint32) {
+	var b [gatekeeper.PingLen]byte
+	binary.NativeEndian.PutUint32(b[gatekeeper.DoneLen:], token)
+	g.sendMu.Lock()
+	defer g.sendMu.Unlock()
+	if !g.sockClosed {
+		_ = unix.Sendmsg(g.sock, b[:], nil, nil, unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL)
+	}
+}
+
+// pending reports whether a message from the gatekeeper waits in our socket.
+func (g *gatekeeperProc) pending() bool {
+	g.sendMu.Lock()
+	defer g.sendMu.Unlock()
+	if g.sockClosed {
+		return false
+	}
+	n, err := unix.IoctlGetInt(g.sock, unix.SIOCINQ)
+	return err == nil && n > 0
+}
+
 // receive forwards gatekeeper events to the per-group channels until the
 // socket is closed. It never blocks on the channels: a full one means the
 // watcher is far behind, so the event is dropped and the gatekeeper allows it
@@ -574,6 +651,10 @@ func (g *gatekeeperProc) receive() {
 					}
 				}
 			}
+		}
+		if n >= gatekeeper.HeaderLen && buf[4] == gatekeeper.GroupPong && fd < 0 {
+			g.pong.Store(binary.NativeEndian.Uint32(buf[0:]))
+			continue
 		}
 		if n < gatekeeper.HeaderLen || buf[5]&gatekeeper.FlagHasFd == 0 && fd >= 0 {
 			// Malformed: never leak a received fd.

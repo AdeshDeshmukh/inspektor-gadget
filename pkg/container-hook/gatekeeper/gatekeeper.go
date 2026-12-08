@@ -40,8 +40,8 @@ import (
 const (
 	// ProtocolVersion is sent in the ready message. The parent refuses a
 	// gatekeeper speaking another version (a separately shipped binary out
-	// of step with the library).
-	ProtocolVersion = 1
+	// of step with the library). 2 added the ping (see PingLen).
+	ProtocolVersion = 2
 
 	// Env marks a process started as the gatekeeper.
 	Env = "IG_CONTAINER_HOOK_GATEKEEPER"
@@ -83,6 +83,8 @@ const (
 	// FlagCgroupNotNeeded, and the payload the cgroup directory or why it was
 	// not used.
 	GroupReady uint8 = 0xff
+	// GroupPong marks the answer to a ping: seq carries the ping's token.
+	GroupPong uint8 = 0xfe
 
 	FlagHasFd           uint8 = 1 << 0
 	FlagRecordOK        uint8 = 1 << 1
@@ -101,7 +103,12 @@ const (
 	//   20 u32 reserved
 	HeaderLen = 24
 	// DoneLen is a parent→gatekeeper message: u32 seq of a processed event.
+	// Event seqs are never 0.
 	DoneLen = 4
+	// PingLen is a ping from the parent: u32 0, then a u32 token. The
+	// gatekeeper answers it with a GroupPong message carrying the token, from
+	// the loop that answers the events, so a pong shows that loop runs.
+	PingLen = 8
 
 	// Slots is how many pending permission events are tracked. A slot reused
 	// before its event was answered is allowed first (fail-open). Each one
@@ -179,6 +186,7 @@ type state struct {
 	oob     []byte
 	done    [DoneLen * 64]byte
 	resp    [8]byte
+	pong    [HeaderLen]byte
 	bpfAttr bpfMapElemAttr
 	pollFds [3]unix.PollFd
 
@@ -767,7 +775,9 @@ func (s *state) readEvent(fd int, group uint8) bool {
 		}
 	}
 
-	s.seq++
+	if s.seq++; s.seq == 0 {
+		s.seq = 1 // 0 marks a ping
+	}
 	seq := s.seq
 	perm := efd >= 0 && IsPermMask(mask)
 	// While the group's watcher is stalled its events are allowed right
@@ -845,6 +855,13 @@ func (s *state) recvDone() bool {
 		}
 		for off := 0; off+DoneLen <= n; off += DoneLen {
 			seq := binary.NativeEndian.Uint32(s.done[off:])
+			if seq == 0 {
+				if off+PingLen <= n {
+					s.sendPong(binary.NativeEndian.Uint32(s.done[off+DoneLen:]))
+				}
+				off += PingLen - DoneLen
+				continue
+			}
 			slot := &s.pending[seq%Slots]
 			if slot.seq != seq {
 				continue // its slot was reused since
@@ -871,6 +888,14 @@ func (s *state) recvDone() bool {
 			}
 		}
 	}
+}
+
+// sendPong answers a ping. Like every send to the parent it never blocks: a
+// parent that does not drain the socket misses it, and pings again.
+func (s *state) sendPong(token uint32) {
+	binary.NativeEndian.PutUint32(s.pong[0:], token)
+	s.pong[4] = GroupPong
+	_ = unix.Sendmsg(s.sock, s.pong[:], nil, nil, unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL)
 }
 
 func (s *state) expire(now int64) {
