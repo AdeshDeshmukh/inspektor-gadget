@@ -170,6 +170,9 @@ const (
 var (
 	gkPingInterval = 2 * time.Second
 	gkPingMisses   = 5
+	// gkBeforeLastLook runs in watchAnswers right before its look before the
+	// kill. A no-op; tests set it to act at that exact point.
+	gkBeforeLastLook = func() {}
 )
 
 type gatekeeperProc struct {
@@ -600,6 +603,7 @@ func (g *gatekeeperProc) watchAnswers(stop <-chan bool, onHung func(error)) {
 				return
 			case <-time.After(gkPingInterval / 2):
 			}
+			gkBeforeLastLook()
 			if g.pending() || g.pong.Load() != seen {
 				seen = g.pong.Load()
 				misses = 0
