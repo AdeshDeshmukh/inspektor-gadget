@@ -16,10 +16,7 @@ package containerhook
 
 import (
 	"bytes"
-	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -34,8 +31,8 @@ import (
 // TestExecveEntryRecordsOnEveryCPU checks that ig_execve_e records the execve
 // arguments for an execve that runs on a CPU other than 0.
 //
-// On linux-7.1.y v7.1.6 and later, a program on the sys_enter_execve
-// tracepoint runs only on CPUs where the tracepoint has a perf event, and
+// On linux-7.1.y v7.1.6 and later, and on Ubuntu 7.0 kernels from 7.0.0-38,
+// a program on the sys_enter_execve tracepoint runs only on CPUs where the tracepoint has a perf event, and
 // cilium/ebpf opens it on CPU 0 only. The container hook then missed every
 // container whose runtime ran on another CPU. The test runs the execve on the
 // highest allowed CPU other than 0, so it fails on such a kernel if
@@ -64,10 +61,12 @@ func TestExecveEntryRecordsOnEveryCPU(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { l.Close() })
 
-	// A unique path, so the record can be found without knowing the pid as
-	// the kernel sees it (the test may run in a pid namespace).
-	bin := filepath.Join(t.TempDir(), "ig-execve-entry-probe")
-	copyFile(t, "/bin/true", bin)
+	// A unique argument, so the record can be found without knowing the pid
+	// as the kernel sees it (the test may run in a pid namespace).
+	// ig_execve_e stores the filename, then argv[1] onwards, each ending in
+	// a NUL.
+	marker := "ig-execve-entry-probe"
+	want := []byte("/bin/echo\x00" + marker + "\x00")
 
 	// The child inherits the CPU affinity of the thread that forks it.
 	// The thread is never unlocked: when the test goroutine exits, Go
@@ -92,7 +91,7 @@ func TestExecveEntryRecordsOnEveryCPU(t *testing.T) {
 	var set unix.CPUSet
 	set.Set(cpu)
 	require.NoError(t, unix.SchedSetaffinity(0, &set))
-	require.NoError(t, exec.Command(bin).Run())
+	require.NoError(t, exec.Command("/bin/echo", marker).Run())
 
 	var (
 		key    uint32
@@ -101,24 +100,11 @@ func TestExecveEntryRecordsOnEveryCPU(t *testing.T) {
 	)
 	iter := objs.ExecArgs.Iterate()
 	for iter.Next(&key, &record) {
-		args := record.Args[:record.ArgsSize]
-		if bytes.HasPrefix(args, append([]byte(bin), 0)) {
+		if bytes.Equal(record.Args[:record.ArgsSize], want) {
 			found = true
 			break
 		}
 	}
 	require.NoError(t, iter.Err())
 	require.True(t, found, "no exec_args record for an execve on CPU %d: ig_execve_e did not run there", cpu)
-}
-
-func copyFile(t *testing.T, src, dst string) {
-	t.Helper()
-	in, err := os.Open(src)
-	require.NoError(t, err)
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o755)
-	require.NoError(t, err)
-	_, err = io.Copy(out, in)
-	require.NoError(t, err)
-	require.NoError(t, out.Close())
 }
