@@ -330,6 +330,9 @@ func (i *ebpfInstance) analyze(gadgetCtx operators.GadgetContext, paramValues ap
 				if s == gadgets.MntNsFilterMapName {
 					return gadgets.MntNsFilterMapName, true
 				}
+				if s == gadgets.NestedMntNsMapName {
+					return gadgets.NestedMntNsMapName, true
+				}
 				if s == socketenricher.SocketsMapName {
 					return socketenricher.SocketsMapName, true
 				}
@@ -345,6 +348,9 @@ func (i *ebpfInstance) analyze(gadgetCtx operators.GadgetContext, paramValues ap
 				// Exceptions for backwards-compatibility
 				if s == gadgets.FilterByMntNsName {
 					return gadgets.FilterByMntNsName, true
+				}
+				if s == gadgets.FilterNestedName {
+					return gadgets.FilterNestedName, true
 				}
 				return hasPrefix(varPrefix)(s)
 			},
@@ -961,6 +967,8 @@ func (i *ebpfInstance) Start(gadgetCtx operators.GadgetContext) error {
 		}
 	}
 
+	disableNestedFilterWithoutMap(i.collectionSpec, mapReplacements)
+
 	// Maps with a parameter _max_entries can have their size set at runtime.
 	// Example:
 	//     const volatile int mymap_max_entries = 1024;
@@ -1415,4 +1423,23 @@ var ebpfOp = &ebpfOperator{
 func init() {
 	operators.RegisterOperatorForMediaType(eBPFObjectMediaType, ebpfOp)
 	operators.RegisterDataOperator(ebpfOp)
+}
+
+// disableNestedFilterWithoutMap handles a gadget whose nested mount namespace
+// map is not replaced by the map of the tracker (pkg/nestedcontainers): the
+// option is off, or the map of the gadget image is not compatible with this
+// version. The gadget must not read its own, empty map: the filter for nested
+// mount namespaces is turned off, whatever the gadget context asked for, and
+// the map gets a single entry (a map is allocated with its full size when it
+// is created).
+func disableNestedFilterWithoutMap(spec *ebpf.CollectionSpec, replacements map[string]*ebpf.Map) {
+	if _, replaced := replacements[gadgets.NestedMntNsMapName]; replaced {
+		return
+	}
+	if v, ok := spec.Variables[gadgets.FilterNestedName]; ok {
+		v.Set(false)
+	}
+	if m, ok := spec.Maps[gadgets.NestedMntNsMapName]; ok {
+		m.MaxEntries = 1
+	}
 }

@@ -28,6 +28,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/nestedcontainers"
 	eventtypes "github.com/inspektor-gadget/inspektor-gadget/pkg/types"
 )
 
@@ -55,6 +56,11 @@ type ContainerCollection struct {
 	// Keys:   NetNsID     string
 	// Values: container   Container
 	containersByNetNs sync.Map
+
+	// nestedResolve finds the first known ancestor of a mount namespace that
+	// was created inside a container. nil means nestedcontainers.Resolve.
+	// Tests replace it.
+	nestedResolve func(mntns uint64, known func(uint64) bool) (uint64, bool)
 
 	// Saves containers for "cacheDelay" to be able to enrich events after the container is
 	// removed. This is enabled by using WithTracerCollection().
@@ -344,6 +350,50 @@ func (cc *ContainerCollection) LookupContainerByMntns(mntnsid uint64) *Container
 	return container.(*Container)
 }
 
+// LookupContainerByNestedMntns returns the container inside which the mount
+// namespace mntnsid was created, directly or through other namespaces (a
+// nested container, see pkg/nestedcontainers). It returns nil when mntnsid is
+// the mount namespace of a container itself, when it was not created inside a
+// container of the collection, or when the tracker of nested containers does
+// not run.
+//
+// A container that was removed is still found while it is kept for late
+// events (WithTracerCollection): it holds its mount namespace until then, so
+// the id cannot belong to another container yet.
+//
+// It is kept apart from LookupContainerByMntns, whose callers act on the
+// container that owns the namespace.
+func (cc *ContainerCollection) LookupContainerByNestedMntns(mntnsid uint64) *Container {
+	resolve := cc.nestedResolve
+	if resolve == nil {
+		resolve = nestedcontainers.Resolve
+	}
+	lookup := func(m uint64) *Container {
+		if c := cc.LookupContainerByMntns(m); c != nil {
+			return c
+		}
+		if cc.cachedContainers != nil {
+			return lookupContainerByMntns(cc.cachedContainers, m)
+		}
+		return nil
+	}
+	// The last namespace resolve asked about and got true for is the one
+	// it returns: the container is kept from that call, so it is not looked
+	// up a second time.
+	var found *Container
+	_, ok := resolve(mntnsid, func(m uint64) bool {
+		c := lookup(m)
+		if c != nil {
+			found = c
+		}
+		return c != nil
+	})
+	if !ok {
+		return nil
+	}
+	return found
+}
+
 // LookupContainersByNetns returns a slice of containers that run in a given
 // network namespace. Or an empty slice if there are no containers running in
 // that network namespace.
@@ -493,6 +543,9 @@ func (cc *ContainerCollection) EnrichByMntNs(event *eventtypes.CommonData, mount
 	container := cc.LookupContainerByMntns(mountnsid)
 	if container == nil && cc.cachedContainers != nil {
 		container = lookupContainerByMntns(cc.cachedContainers, mountnsid)
+	}
+	if container == nil {
+		container = cc.LookupContainerByNestedMntns(mountnsid)
 	}
 
 	if container != nil {
