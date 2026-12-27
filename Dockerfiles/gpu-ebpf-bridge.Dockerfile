@@ -1,4 +1,4 @@
-ARG BUILDER_IMAGE=golang:1.26.10-trixie@sha256:e18951cff6896c16909458a8e0cbd52364a347826ff1f5b86d095fe0670d52e7
+ARG BUILDER_IMAGE=golang:1.26.12-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045
 # Debian rather than distroless/static because the -tags nvml build
 # requires cgo, which links libc dynamically. The bridge then
 # dlopen()s libnvidia-ml.so.1 at runtime from the host (bind-mounted
@@ -6,22 +6,32 @@ ARG BUILDER_IMAGE=golang:1.26.10-trixie@sha256:e18951cff6896c16909458a8e0cbd5236
 # nothing NVIDIA-specific ships in this image.
 ARG BASE_IMAGE=gcr.io/distroless/base-debian12:latest@sha256:e7e678c88c59e70e105a46549bb3fbfb3d732ee3b4afd3a19fdab2e15afaa6b3
 
-# The pinned distroless image predates Debian's OpenSSL security update.
-# Preserve its runtime libraries while replacing the complete libssl3 package,
-# including engines, provider modules, licenses, and scanner package metadata.
+# The pinned distroless image predates Debian's OpenSSL and glibc security
+# updates (the latest distroless base-debian12 still ships libc6 deb12u14).
+# Preserve its runtime libraries while replacing the complete libssl3 and libc6
+# packages, including engines, provider modules, licenses, and scanner package
+# metadata.
 FROM debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251 AS openssl
 
 ARG TARGETARCH
 WORKDIR /tmp/openssl
 RUN test "${TARGETARCH}" = amd64 \
     && apt-get update \
-    && apt-get download libssl3=3.0.22-1~deb12u2 \
-    && echo 'cb4784740daa9b3b0eaea2b444bbefa686794afbbf3d678d238c1fd9875f2efd  libssl3_3.0.22-1~deb12u2_amd64.deb' | sha256sum -c - \
-    && dpkg-deb --extract libssl3_3.0.22-1~deb12u2_amd64.deb /runtime \
-    && dpkg-deb --control libssl3_3.0.22-1~deb12u2_amd64.deb /package-control \
+    && apt-get download libssl3=3.0.22-1~deb12u2 libc6=2.36-9+deb12u15 \
+    && printf '%s\n' \
+        'cb4784740daa9b3b0eaea2b444bbefa686794afbbf3d678d238c1fd9875f2efd  libssl3_3.0.22-1~deb12u2_amd64.deb' \
+        '292f3899f35d62b04d97a519d099ed474bcf8208b4c2a367a80ed577810c2064  libc6_2.36-9+deb12u15_amd64.deb' \
+        | sha256sum -c - \
     && mkdir -p /runtime/var/lib/dpkg/status.d \
-    && cp /package-control/control /runtime/var/lib/dpkg/status.d/libssl3 \
-    && cp /package-control/md5sums /runtime/var/lib/dpkg/status.d/libssl3.md5sums
+    && for pkg in libssl3_3.0.22-1~deb12u2 libc6_2.36-9+deb12u15; do \
+        name=${pkg%%_*}; \
+        dpkg-deb --extract ${pkg}_amd64.deb /runtime \
+        && rm -rf /package-control \
+        && dpkg-deb --control ${pkg}_amd64.deb /package-control \
+        && cp /package-control/control /runtime/var/lib/dpkg/status.d/${name} \
+        && cp /package-control/md5sums /runtime/var/lib/dpkg/status.d/${name}.md5sums \
+        || exit 1; \
+    done
 
 FROM --platform=${BUILDPLATFORM} ${BUILDER_IMAGE} AS builder
 
