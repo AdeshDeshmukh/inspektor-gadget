@@ -403,8 +403,9 @@ enforce-exec-anchor-root-image:
 		-t $(ENFORCE_EXEC_ANCHOR_ROOT_IMAGE) gadgets/enforce_exec/test/anchor-root
 
 .PHONY: clang-format-outside-docker
+# gadgets/enforce_exec is skipped: formatting changes .BTF/.debug_line and so the pinned product object hashes.
 clang-format-outside-docker:
-	find ./ -type f \( \( -iname '*.h' ! -iname "vmlinux.h" \) -o -iname '*.c' \) -execdir $(CLANG_FORMAT) -i {} \;
+	find ./ -path ./gadgets/enforce_exec -prune -o -type f \( \( -iname '*.h' ! -iname "vmlinux.h" \) -o -iname '*.c' \) -execdir $(CLANG_FORMAT) -i {} \;
 
 # minikube
 LIVENESS_PROBE ?= true
