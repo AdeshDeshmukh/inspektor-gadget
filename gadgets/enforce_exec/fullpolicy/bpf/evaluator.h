@@ -477,22 +477,25 @@ struct fe_match_context {
 	int result;
 };
 #if defined(FE_BOUNDED_LOOP_CANDIDATE) && defined(FE_GLOBAL_MATCHER)
-/* Reacquire both frozen policy strings inside this verifier compartment.
- * Passing a readonly map-value pointer to a noinline BPF subprogram makes
- * the verifier treat it as writable despite C const qualification. */
+/* Reacquire the rule's container string and the binding's container inside
+ * this verifier compartment. Passing a readonly map-value pointer to a noinline
+ * BPF subprogram makes the verifier treat it as writable despite C const
+ * qualification. The binding's container comes from the typed container
+ * lookup, never from a data key: the shared view keeps it outside the data
+ * key space (its header names key 0), the default lookup resolves the header's
+ * container key as before. 1 equal, 0 not equal, -1 a missing string. */
 #ifdef __bpf__
 __attribute__((noinline))
 #else
 FE_INLINE
 #endif
-int fe_bytes_equal_keys(
+int fe_container_equal_key(
 #ifdef FM_GLOBAL_SCALAR_BLOB_LOOKUP
 	fm_u32 slot, fm_u64 cookie,
 #endif
-	fm_u32 left_key, fm_u32 right_key, fm_u32 length)
+	fm_u32 key)
 {
-	if (length > 255 || left_key >= FM_MAX_ENTRIES ||
-	    right_key >= FM_MAX_ENTRIES)
+	if (key >= FM_MAX_ENTRIES)
 		return -1;
 #ifdef FM_GLOBAL_SCALAR_BLOB_LOOKUP
 	struct fm_global_token token = { .slot = slot, .cookie = cookie };
@@ -500,11 +503,14 @@ int fe_bytes_equal_keys(
 #else
 	void *ctx = 0;
 #endif
-	const struct fe_string *left = (const void *)fe_blob(ctx, left_key);
-	const struct fe_string *right = (const void *)fe_blob(ctx, right_key);
-	if (!left || !right || left->length < length || right->length < length)
+	const struct fe_string *rule = (const void *)fe_blob(ctx, key);
+	const struct fe_string *container = FE_CONTAINER_LOOKUP(ctx);
+	if (!rule || !container || rule->length > 255 ||
+	    container->length > 255)
 		return -1;
-	return fe_bytes_equal(left->bytes, right->bytes, length);
+	if (rule->length != container->length)
+		return 0;
+	return fe_bytes_equal(rule->bytes, container->bytes, rule->length);
 }
 #endif
 #if !(defined(FE_BOUNDED_LOOP_CANDIDATE) && defined(FE_GLOBAL_MATCHER))
@@ -796,13 +802,7 @@ int fe_match_alternative(const struct fe_facts *facts,
 	if (string->length > 255)
 		return FE_STRUCTURAL;
 	if (request->kind == FE_STRING) {
-		const struct fe_string *container =
-			(const void *)fe_blob(context, request->string_key);
-		if (!container || container->length > 255)
-			return FE_STRUCTURAL;
-		if (string->length != container->length)
-			return 0;
-		return fe_bytes_equal_keys(
+		int equal = fe_container_equal_key(
 #ifdef FM_GLOBAL_SCALAR_BLOB_LOOKUP
 #ifdef FE_STAGED_OLD_KERNEL_RULE_WINDOW_DIAGNOSTIC
 #ifdef FM_WORK_RUN_STATE_DIAGNOSTIC
@@ -815,7 +815,8 @@ int fe_match_alternative(const struct fe_facts *facts,
 			request->slot, request->cookie,
 #endif
 #endif
-			key, request->string_key, string->length);
+			key);
+		return equal < 0 ? FE_STRUCTURAL : equal;
 	}
 	if (request->kind == FE_FS) {
 		fm_u32 bit = fe_fs_bit(string);
@@ -936,22 +937,8 @@ static
 				return 1;
 			}
 			if (s->length == c->string->length)
-#if defined(FE_BOUNDED_LOOP_CANDIDATE) && defined(FE_GLOBAL_MATCHER)
-				result = fe_bytes_equal_keys(
-#ifdef FM_GLOBAL_SCALAR_BLOB_LOOKUP
-					((const struct fm_global_token *)
-						 c->blob_context)
-						->slot,
-					((const struct fm_global_token *)
-						 c->blob_context)
-						->cookie,
-#endif
-					c->list.base + i, c->string_key,
-					s->length);
-#else
 				result = fe_bytes_equal(
 					s->bytes, c->string->bytes, s->length);
-#endif
 		} else if (c->kind == FE_FS) {
 			fm_u32 bit = fe_fs_bit(s);
 			result = !bit ? FE_STRUCTURAL :
@@ -1405,7 +1392,6 @@ int fe_rule_match_global(const struct fe_facts *f, struct fe_scratch *scratch,
 #if defined(FE_BOUNDED_LOOP_CANDIDATE)
 		const struct fe_string *container =
 			FE_CONTAINER_LOOKUP(blob_context);
-		request->string_key = header->container;
 		if (!container || !container->length || container->length > 255)
 			return FE_STRUCTURAL;
 #else

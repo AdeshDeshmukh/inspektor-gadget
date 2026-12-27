@@ -18,8 +18,47 @@ extern struct se_policy_view global_view;
 #define SE_POLICY_VIEW(ctx) ((void)(ctx), &global_view)
 #define FM_GLOBAL_BLOB_LOOKUP(key) se_policy_data(&global_view, key)
 #endif
+#ifdef SE_LOOKUP_STAGED
+/* The evaluator knobs of the product object
+ * (fullruntime/bpf/opaque_real_owner_child_candidate.bpf.c, real rule window)
+ * and its view adapter: a scalar token resolves the view, every data key goes
+ * through se_policy_data (real_owner_stage_view / real_owner_stage_blob). */
+#define ENFORCE_EXEC_STAGED_EVALUATOR_CANDIDATE 1
+#define FE_BOUNDED_LOOP_CANDIDATE 1
+#define FE_STAGE_RULES 1U
+#define FE_STAGE_RELOOKUP_HEADER_CANDIDATE 1
+#define FE_STAGED_OLD_KERNEL_RULE_WINDOW_DIAGNOSTIC 1
+#define FE_RULE_STEP_INLINE_DIAGNOSTIC 1
+#define FM_WORK_RUN_STATE_DIAGNOSTIC 1
+#define FM_STAGE_INLINE_INSTRUCTION_WINDOW 1
+#define SE_POLICY_EVALUATOR_HEADER "evaluator_stage_candidate.h"
+#define STAGED_COOKIE 7ULL
+struct se_policy_view;
+struct fm_global_token;
+static struct se_policy_view *staged_view(const struct fm_global_token *);
+static const struct fm_blob *staged_blob(unsigned int, unsigned long long,
+					 unsigned int);
+#define SE_POLICY_VIEW(ctx) staged_view((const struct fm_global_token *)(ctx))
+#define FM_GLOBAL_SCALAR_BLOB_LOOKUP(slot, cookie, key) \
+	staged_blob((slot), (cookie), (key))
+#endif
 #include "shared_policy_lookup.h"
 struct se_policy_view global_view;
+#ifdef SE_LOOKUP_STAGED
+static struct se_policy_view *staged_view(const struct fm_global_token *token)
+{
+	return token && !token->reserved && !token->slot &&
+			       token->cookie == STAGED_COOKIE ?
+		       &global_view :
+		       0;
+}
+static const struct fm_blob *
+staged_blob(unsigned int slot, unsigned long long cookie, unsigned int key)
+{
+	struct fm_global_token token = { .slot = slot, .cookie = cookie };
+	return se_policy_data(staged_view(&token), key);
+}
+#endif
 #endif
 
 struct loaded {
@@ -204,11 +243,29 @@ int main(int argc, char **argv)
 	       !se_policy_data(v, 10));
 	refs[0].generation = saved;
 	assert(!se_policy_prepare(v, 0, 77, 9, container, refs, object_count));
+#ifdef SE_LOOKUP_STAGED
+	/* The product drives the staged evaluator through a scalar token: one
+	 * rule per advance, then finish (shared_pool_opaque_work_eval). */
+	struct fm_global_token token = { .slot = 0, .cookie = STAGED_COOKIE };
+	unsigned policies, writers;
+	assert(fe_execution_class(&token, 9, &policies, &writers) >= 1 &&
+	       policies == object_count);
+	inject_fault = scenario & 32;
+	struct fe_stage_cursor cursor = {};
+	struct fe_alt_request alt = {};
+	error = fe_stage_begin(&token, &facts, &scratch, &cursor);
+	while (!error && cursor.state == FE_STAGE_ACTIVE)
+		error = fe_stage_advance(&token, &facts, &scratch, &cursor,
+					 &alt);
+	if (!error)
+		error = fe_stage_finish(&token, &scratch, &cursor);
+#else
 	unsigned policies, writers;
 	assert(fe_execution_class(v, 9, &policies, &writers) >= 1 &&
 	       policies == object_count);
 	inject_fault = scenario & 32;
 	error = fe_evaluate(v, &facts, &scratch);
+#endif
 #endif
 	struct fe_decision *d = &scratch.decision;
 #ifndef FE_AUDIT_ISOLATION
