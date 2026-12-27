@@ -254,8 +254,10 @@ func TestSharedPolicyLookupStagedContainerUIDReference(t *testing.T) {
 						if action == fullpolicy.Allow {
 							fallback = fullpolicy.Deny
 						}
-						policies := []fullpolicy.Policy{{ID: "p0", Revision: "r", Mode: mode, RootRole: "agent", Default: fallback,
-							Rules: []fullpolicy.Rule{{Name: "r", Action: action, Actor: actor}}}}
+						policies := []fullpolicy.Policy{{
+							ID: "p0", Revision: "r", Mode: mode, RootRole: "agent", Default: fallback,
+							Rules: []fullpolicy.Rule{{Name: "r", Action: action, Actor: actor}},
+						}}
 						uid := uint32(1000)
 						if facts.scenario&8 != 0 {
 							uid = 99
