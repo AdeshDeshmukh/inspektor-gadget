@@ -258,6 +258,10 @@ var sharedProductFactProducers = map[SharedPredicateKind][]struct{ file, text st
 		// ...and the product view prepares the evaluator's container from it.
 		{"bpf/opaque_real_owner_child_candidate.bpf.c", "return se_prepare_policy_view(&work->view, scope, snapshot, generation);"},
 		{"../full/shared_policy_prepare.h", "(const struct fe_string *)&snapshot->metadata.container_length,"},
+		// The bounded matcher compares through the typed container lookup:
+		// the view's header names key 0, never the container (SUB-10917).
+		// TestSharedPolicyLookupStagedContainerUIDReference runs it.
+		{"../fullpolicy/bpf/evaluator.h", "const struct fe_string *container = FE_CONTAINER_LOOKUP(ctx);"},
 	},
 	// G020 per-pass facts: every product object collects them, on every
 	// evaluated pass (first and interpreter), into the WORK's facts.

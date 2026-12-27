@@ -86,7 +86,7 @@ exception index, if the predicate is in one) and the predicate kind.
 |---|---|---|
 | `Actor.Role` (`actor.role`) | roles from the exact exec history (`se_exec_fill_roles_preclassified`) | supported |
 | `Actor.UID` (`actor.uid`) | effective UID (`cred->euid`) | supported |
-| `Actor.Container` (`actor.container`) | binding container name, staged in the snapshot metadata | supported |
+| `Actor.Container` (`actor.container`) | binding container name, staged in the snapshot metadata; the matcher compares it through the view's typed container lookup (SUB-10917; objects before it found no container string, so a container rule was UNKNOWN on every exec: Strict denied, Audit reported uncertain) | supported |
 | `Actor.Path` (`actor.path`) | actor path (UNKNOWN when deleted, not UTF-8, longer than 255 bytes or not under the binding root) | supported |
 | `Target.Path` (`target.path`) | target path, per pass (same UNKNOWN rules; a memfd target is UNKNOWN with its own reason) | supported |
 | `Actor.Ancestor` (`actor.ancestor`) | up to 16 ancestor paths, complete at the binding's init or the workload's edge | supported |
