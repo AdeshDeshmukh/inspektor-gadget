@@ -59,14 +59,14 @@ static long loop(__u32 count, long (*cb)(__u32, void *), void *ctx)
 #include "shared_pass_argv.h"
 
 static int failures;
-#define CHECK(cond, ...)                                    \
-	do {                                                \
-		if (!(cond)) {                              \
+#define CHECK(cond, ...)                                            \
+	do {                                                        \
+		if (!(cond)) {                                      \
 			printf("FAIL %s:%d: ", __FILE__, __LINE__); \
-			printf(__VA_ARGS__);                \
-			printf("\n");                       \
-			failures++;                         \
-		}                                           \
+			printf(__VA_ARGS__);                        \
+			printf("\n");                               \
+			failures++;                                 \
+		}                                                   \
 	} while (0)
 
 static struct se_argv_judged s;
@@ -143,7 +143,8 @@ int main(void)
 	judge(sh, 3);
 	CHECK(verify(sh, 3, 0, "/bin/sh") == SE_AV_OK, "same argv");
 	const char *const changed[] = { "sh", "-c", "y" };
-	CHECK(verify(changed, 3, 0, "/bin/sh") == SE_AV_CHANGED, "changed byte");
+	CHECK(verify(changed, 3, 0, "/bin/sh") == SE_AV_CHANGED,
+	      "changed byte");
 	const char *const longer[] = { "sh", "-c", "x", "z" };
 	CHECK(verify(longer, 4, 0, "/bin/sh") == SE_AV_CHANGED,
 	      "an extra argument with the same prefix");
@@ -165,7 +166,8 @@ int main(void)
 	judge(script, 3);
 	const char *const via_sh[] = { "/bin/sh", "-e", "/w/s", "a", "b" };
 	CHECK(verify(via_sh, 5, 1, "/w/s") == SE_AV_OK, "script");
-	const char *const via_sh_changed[] = { "/bin/sh", "-e", "/w/s", "a", "c" };
+	const char *const via_sh_changed[] = { "/bin/sh", "-e", "/w/s", "a",
+					       "c" };
 	CHECK(verify(via_sh_changed, 5, 1, "/w/s") == SE_AV_CHANGED,
 	      "script with a changed tail");
 	const char *const via_other[] = { "/bin/sh", "-e", "/w/t", "a", "b" };

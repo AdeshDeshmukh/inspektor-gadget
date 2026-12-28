@@ -510,8 +510,8 @@ static void adoption_identity(void)
 			assert(claim(&c) == fault);
 			bpf_spin_lock(&a.lock);
 			assert(se_route_claim_source_locked(&a, &owner, 0xa0, 5,
-							    cls, &source) ==
-			       fault);
+							    cls,
+							    &source) == fault);
 			assert(se_route_claim_ident_locked(&a, &token, cls,
 							   &ident) == fault);
 			bpf_spin_unlock(&a.lock);
