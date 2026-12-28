@@ -3,7 +3,7 @@ env:
   IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
   REGISTRY: ghcr.io
   CONTAINER_REPO: ${{ github.repository }}
-  GO_VERSION: 1.26.10
+  GO_VERSION: 1.26.12
   # Pin an available scanner release instead of the action's unavailable v0.65.0 release.
   TRIVY_VERSION: v0.76.1
   # controller-gen with go >1.21 panics, but we can't update controller-gen itself

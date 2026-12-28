@@ -283,7 +283,8 @@ int main(void)
 		facts.argc = i;
 		d = decision(0, 2, FE_OK);
 		e = fill(&facts, &d, meta(2, SE_VERDICT_DECISION), 0);
-		assert(e.facts_unknown == (SE_VERDICT_UNKNOWN_ARGV | reasons[i]));
+		assert(e.facts_unknown ==
+		       (SE_VERDICT_UNKNOWN_ARGV | reasons[i]));
 	}
 	known_facts();
 	facts.argc = 2;

@@ -231,8 +231,8 @@ int main(int argc, char **argv)
 				execl("/bin/true", "true", (char *)NULL);
 				_exit(127);
 			}
-			if (p < 0 || waitpid(p, &st, 0) != p || !WIFEXITED(st) ||
-			    WEXITSTATUS(st))
+			if (p < 0 || waitpid(p, &st, 0) != p ||
+			    !WIFEXITED(st) || WEXITSTATUS(st))
 				fail++;
 			else
 				ok++;
