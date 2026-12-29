@@ -527,7 +527,8 @@ is not part of any digest.
   values are the qualification sizes: CompileBytes 8 MiB, TelemetryBytes
   4096, CandidateBytes 1 MiB, RolloutBytes 4096, PossibleCPUs 64 (see
   "Geometry limits" for the 64-CPU host limit). node-agent compiles in
-  `g19pkg512`.
+  the profile it pins: `g19pkg128` until its next IG pin bump, which must
+  adopt `g19pkg512`.
 - **Names.** `enforce-exec-shared:<profile>`, tagged in a layout under its
   normalized name (`ghcr.io/inspektor-gadget/gadget/enforce-exec-shared:...`,
   like any short gadget name). The manifest-digest check is node-agent's,
@@ -688,7 +689,8 @@ product object and a new qualification.
   and 6.18.54 (amd64, `test/product-load/bindings-measure`), the product
   object's maps lock 78 MiB of kernel memory (81.8 MB), about 2.4 MiB per
   binding, allocated at start whether or not the slots are used. The earlier
-  128-TASK object locked 55 MiB; a TASK costs about 2.3 KiB. The route
+  128-TASK object locked 55 MiB (57,787,912 B), so a TASK costs about
+  1.9 KiB (23,987,712 B more for 32 x 384 TASKs). The route
   recycle program's verifier work grows with the count (its loop over the
   accepted-UID banks, 4 per binding): 137k of the 1M instruction limit at 32,
   395k at 64, and above the limit at 128. The locator's 14 slot bits
@@ -704,7 +706,8 @@ product object and a new qualification.
   concurrent `Bind` can also briefly see `ErrSharedBindingCapacity` while pins
   close); non-live nodes keep their physical scopes until teardown.
 - **TASK and WORK per binding**: `g19pkg512` 512 / 32, the only product
-  profile, which node-agent uses. The TASK quota was 128 until SUB-10935;
+  profile (node-agent adopts it with its next IG pin bump; until then it
+  pins `g19pkg128`, 128 / 32). The TASK quota was 128 until SUB-10935;
   512 costs two programs most of their verifier budget: the `task_alloc`
   target (`opaque_real_owner_child_target_candidate`) verifies in 764k of
   the 1M instructions and `opaque_real_adopt_task` in 718k (173k and 127k
@@ -726,11 +729,14 @@ How the host sees it:
   the container's NotReady reason.
 - TASK capacity: each refused (Strict) or unevaluated (Audit) birth at the
   container's own TASK or WORK share is counted per binding
-  (`se_binding_roots`: `SharedBindingStatus.RefusedTask` / `RefusedWork`,
-  active for 60 s after the last refusal, and `OverLimitHeld` for an Audit
-  binding whose unchecked tasks still run; see "Fail-closed accounting").
+  (`se_binding_roots`: `SharedBindingStatus.RefusedTask` / `RefusedWork`
+  are the binding's cumulative counts; `RefusedTaskActive` /
+  `RefusedWorkActive` are true for 60 s after the last refusal, and
+  `RefusedTaskActive` also while `OverLimitHeld` reports an Audit binding
+  whose unchecked tasks still run; see "Fail-closed accounting").
   The host reports it as the container's own limit. In the node's fail-closed
-  rate witness these refusals are the QUOTA cell (`quota-limit`), outside
+  rate witness these refusals are the QUOTA cell (`FailClosedRateQuota`,
+  cell 14; not the `quota-limit` class 0, which is in Total), outside
   Total: the node is Degraded while they happen and never NotReady for them.
 
 ### Host contract: binding, mode and withdrawal
