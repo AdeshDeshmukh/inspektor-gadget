@@ -494,6 +494,9 @@ func WithNodeEnforcer(node *NodeEnforcer) gadgetcontext.Option {
 		if constants, err := sharedImageOverlayConstants(); err == nil {
 			gc.SetVar(operators.NativeConstantsKey, constants)
 		}
+		if node != nil && node.host != nil && node.host.product {
+			sharedInstallBindingCount(gc, node.config.Profile)
+		}
 		if node != nil && node.host != nil {
 			if reason := sharedImageOverlayUnavailable(); reason != nil {
 				node.host.overlayFailure.Store(&reason)
@@ -600,6 +603,11 @@ func (n *NodeEnforcer) admitSharedResources(resources *operators.NativeResources
 				return err
 			}
 			if err := validateSharedProductConstants(resources); err != nil {
+				return err
+			}
+		}
+		if n.host.product {
+			if err := validateSharedBindingMaps(n.config.Profile, resources); err != nil {
 				return err
 			}
 		}
@@ -769,7 +777,24 @@ func instantiateSharedNode(gc operators.GadgetContext, metadata *viper.Viper, no
 	if err := admitSharedEventABI(metadata); err != nil {
 		return nil, err
 	}
-	for key, want := range sharedGeometryAnnotations(node.config.Profile) {
+	// The image annotates the geometry its object was compiled for. A
+	// product object takes its binding count at load, so the profile may bind
+	// fewer: it must then be the annotated geometry scaled to its count.
+	compiled := node.config.Profile
+	if node.host.product {
+		const key = "annotations.enforce-exec-shared-bindings"
+		limit, err := strconv.ParseUint(metadata.GetString(key), 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("shared image geometry mismatch: bindings %q", metadata.GetString(key))
+		}
+		if compiled.Bindings > limit {
+			return nil, fmt.Errorf("shared profile asks for %d bindings, the product object allows 1 to %d", compiled.Bindings, limit)
+		}
+		if compiled, err = compiled.withBindings(limit); err != nil {
+			return nil, err
+		}
+	}
+	for key, want := range sharedGeometryAnnotations(compiled) {
 		if metadata.GetString(key) != want {
 			return nil, fmt.Errorf("shared image geometry mismatch: %s", strings.TrimPrefix(key, "annotations.enforce-exec-shared-"))
 		}
@@ -2196,7 +2221,7 @@ func (n *NodeEnforcer) TeardownPendingWithdrawals() uint64 {
 // maps, programs and the tail-call slots (the product control re-validates
 // them against this copy at startup).
 func sharedAdmittedCopy(r *operators.NativeResources) *operators.NativeResources {
-	return &operators.NativeResources{Maps: maps.Clone(r.Maps), Programs: maps.Clone(r.Programs), TailCalls: slices.Clone(r.TailCalls), Constants: maps.Clone(r.Constants)}
+	return &operators.NativeResources{Maps: maps.Clone(r.Maps), Programs: maps.Clone(r.Programs), TailCalls: slices.Clone(r.TailCalls), Constants: maps.Clone(r.Constants), ConstantValues: maps.Clone(r.ConstantValues)}
 }
 
 // overlayDegraded is the node's overlay-layout-unavailable reason as a

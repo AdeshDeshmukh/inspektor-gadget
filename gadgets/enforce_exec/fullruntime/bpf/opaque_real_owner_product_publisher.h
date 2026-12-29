@@ -237,7 +237,7 @@ _Static_assert(sizeof(struct opaque_real_adopt_state) == 128,
 	       "product adoption state wire");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct opaque_real_adopt_state);
@@ -255,7 +255,7 @@ struct opaque_real_adopted_value {
 };
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, SE_PROFILE_TASKS);
+	__uint(max_entries, SE_MAX_TASKS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, struct opaque_real_adopted_key);
 	__type(value, struct opaque_real_adopted_value);

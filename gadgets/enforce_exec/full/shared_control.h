@@ -4,6 +4,7 @@
 #ifndef ENFORCE_EXEC_SHARED_CONTROL_H
 #define ENFORCE_EXEC_SHARED_CONTROL_H
 #include "shared_route.h"
+#include "shared_binding_count.h"
 
 /* Mandatory explicit image geometry, validated again by native pre-allocation
  * admission. There are no inferred shared-profile defaults. */
@@ -26,7 +27,7 @@
  * cancel positive capacities through unsigned arithmetic. */
 #define SE_SLOT_DOMAIN(value) \
 	((value) >= 0 && (0ULL + (value)) <= 0xffffffffULL)
-_Static_assert(SE_SLOT_DOMAIN(SE_PROFILE_SLOTS_256), "256 slot count domain");
+_Static_assert(SE_SLOT_DOMAIN(SE_MAX_SLOTS_256), "256 slot count domain");
 _Static_assert(SE_SLOT_DOMAIN(SE_PROFILE_SLOTS_1024), "1024 slot count domain");
 _Static_assert(SE_SLOT_DOMAIN(SE_PROFILE_SLOTS_4096), "4096 slot count domain");
 _Static_assert(SE_SLOT_DOMAIN(SE_PROFILE_SLOTS_16384),
@@ -37,11 +38,18 @@ _Static_assert(SE_SLOT_DOMAIN(SE_PROFILE_SLOTS_16384),
 #define SE_PROFILE_CELLS                                                   \
 	(256ULL * SE_PROFILE_SLOTS_256 + 1024ULL * SE_PROFILE_SLOTS_1024 + \
 	 4096ULL * SE_PROFILE_SLOTS_4096 + 16384ULL * SE_PROFILE_SLOTS_16384)
-_Static_assert(SE_PROFILE_BINDINGS > 0 && SE_PROFILE_BINDINGS <= 0xffffffffU,
+/* The compile-time sizes of se_objects and se_arena. */
+#define SE_MAX_OBJECTS                                     \
+	(0ULL + SE_MAX_SLOTS_256 + SE_PROFILE_SLOTS_1024 + \
+	 SE_PROFILE_SLOTS_4096 + SE_PROFILE_SLOTS_16384)
+#define SE_MAX_CELLS                                                   \
+	(256ULL * SE_MAX_SLOTS_256 + 1024ULL * SE_PROFILE_SLOTS_1024 + \
+	 4096ULL * SE_PROFILE_SLOTS_4096 + 16384ULL * SE_PROFILE_SLOTS_16384)
+_Static_assert(SE_MAX_BINDINGS > 0 && SE_MAX_BINDINGS <= 0xffffffffU,
 	       "binding profile domain");
-_Static_assert(SE_PROFILE_OBJECTS > 0 && SE_PROFILE_OBJECTS <= 0xffffffffU,
+_Static_assert(SE_MAX_OBJECTS > 0 && SE_MAX_OBJECTS <= 0xffffffffU,
 	       "object profile domain");
-_Static_assert(SE_PROFILE_CELLS > 0 && SE_PROFILE_CELLS <= 0xffffffffU,
+_Static_assert(SE_MAX_CELLS > 0 && SE_MAX_CELLS <= 0xffffffffU,
 	       "arena profile domain");
 struct se_node_config {
 	__u64 node_cookie, nonce;
@@ -119,21 +127,21 @@ struct {
 } se_receipts SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_OBJECTS);
+	__uint(max_entries, SE_MAX_OBJECTS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_shared_object);
 } se_objects SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_shared_binding);
 } se_bindings SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_route_anchor);
@@ -141,14 +149,14 @@ struct {
 /* Locator only; preallocated, not an authority lock or copied class. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u64);
 	__type(value, __u64);
 } se_route_index SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_CELLS);
+	__uint(max_entries, SE_MAX_CELLS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_arena_cell);
@@ -170,7 +178,9 @@ struct {
 	do {                        \
 	} while (0)
 #endif
-static inline int se_profile_matches(const struct se_node_config *c)
+/* Always inline, as se_owk_ticket_exact is: no extra call frame with a
+ * load-time binding count. */
+static __always_inline int se_profile_matches(const struct se_node_config *c)
 {
 	return c && c->node_cookie && c->nonce && c->abi == 3 &&
 	       c->profile_version == 1 && !c->reserved &&

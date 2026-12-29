@@ -13,7 +13,8 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/gadgets/enforce_exec/fullpolicy"
 )
 
-// TestSharedProductBindingCapacityAttached: on the product object every one
+// TestSharedProductBindingCapacityAttached: on the product object, loaded
+// with IG_SHARED_PRODUCT_BINDINGS bindings (default 32), every one
 // of its Bindings route slots binds and publishes a container; the next Bind
 // is refused with ErrSharedBindingCapacity, and once one binding is removed
 // and its container has ended the refused container binds into the freed
@@ -21,9 +22,9 @@ import (
 // TestAnchorRootUserNSAttached.
 func TestSharedProductBindingCapacityAttached(t *testing.T) {
 	e := anchorRootStart(t)
-	n := int(e.node.config.Profile.Bindings)
-	if n != sharedProductBindings {
-		t.Fatalf("profile binds %d, want the product's %d", n, sharedProductBindings)
+	n := int(e.node.BindingSlots())
+	if want := sharedProductAttachedProfile(t).Bindings; uint64(n) != want {
+		t.Fatalf("node binds %d, want %d", n, want)
 	}
 	start := func(i int) *anchorRootContainer {
 		t.Helper()
@@ -58,7 +59,7 @@ func TestSharedProductBindingCapacityAttached(t *testing.T) {
 			t.Fatalf("publish %d of %d: %v", i+1, n, err)
 		}
 		st := s.Inspect()
-		if st.Fault != nil || !st.RouteReserved || slots[st.RouteSlot] {
+		if st.Fault != nil || !st.RouteReserved || slots[st.RouteSlot] || st.RouteSlot >= uint32(n) {
 			t.Fatalf("binding %d: %+v (slots so far %v)", i+1, st, slots)
 		}
 		slots[st.RouteSlot] = true

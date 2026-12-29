@@ -46,6 +46,8 @@ import (
 //                              its recorded sha256 (the bundle's objects.tsv);
 //                              the tests refuse any other object
 //   IG_SHARED_PRODUCT_PROFILE  512 (the default and the only product profile)
+//   IG_SHARED_PRODUCT_BINDINGS the binding count the node loads the object
+//                              with, 1 to 32 (default 32)
 //   IG_SHARED_PRODUCT_CGROUP_A, IG_SHARED_PRODUCT_CGROUP_B
 //                              two dedicated ig-product-load-* cgroups
 //   IG_SHARED_PRODUCT_FTRACE_NEG=1  required by TestSharedProductNodeFtraceNegativeAttached
@@ -70,6 +72,15 @@ func sharedProductAttachedProfile(t *testing.T) SharedProfile {
 	profile, _, ok := sharedProductProfileNamed(v)
 	if !ok {
 		t.Fatalf("IG_SHARED_PRODUCT_PROFILE %q: want 512", v)
+	}
+	if v := os.Getenv("IG_SHARED_PRODUCT_BINDINGS"); v != "" {
+		n, err := strconv.ParseUint(v, 10, 32)
+		if err != nil || n > sharedProductBindings {
+			t.Fatalf("IG_SHARED_PRODUCT_BINDINGS %q: want 1 to %d", v, sharedProductBindings)
+		}
+		if profile, err = profile.withBindings(n); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return profile
 }

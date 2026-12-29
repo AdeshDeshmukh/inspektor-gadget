@@ -215,10 +215,10 @@ func TestOpaqueRealVerdictCandidateCompileGuards(t *testing.T) {
 		"#ifdef ENFORCE_EXEC_POOL_OPAQUE_FAIL_CLOSED_RATE_CANDIDATE\n" +
 			"#ifndef ENFORCE_EXEC_POOL_OPAQUE_REAL_POLICY_VERDICT_CANDIDATE\n" +
 			"#error \"fail-closed rate witness requires the real-policy verdict candidate\"\n#endif\n",
-		"_Static_assert((__u64)SE_PROFILE_BINDINGS * SE_PROFILE_TASK_QUOTA ==\n" +
-			"\t\t       SE_PROFILE_TASKS &&\n" +
-			"\t       (__u64)SE_PROFILE_BINDINGS * SE_PROFILE_SCRATCH_QUOTA ==\n" +
-			"\t\t       SE_PROFILE_SCRATCH,\n",
+		"_Static_assert((__u64)SE_MAX_BINDINGS * SE_PROFILE_TASK_QUOTA ==\n" +
+			"\t\t       SE_MAX_TASKS &&\n" +
+			"\t       (__u64)SE_MAX_BINDINGS * SE_PROFILE_SCRATCH_QUOTA ==\n" +
+			"\t\t       SE_MAX_SCRATCH,\n",
 		// U1: TASK quota 1..256, or exactly 512 (the thread-sized profile,
 		// measured with the looped bitmap count below).
 		"_Static_assert(((SE_PROFILE_TASK_QUOTA >= 1 && SE_PROFILE_TASK_QUOTA <= 256) ||\n" +

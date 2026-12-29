@@ -446,11 +446,11 @@ var ErrSharedRouteFree = errors.New("shared route slot free")
 var ErrSharedBindingWithdrawn = errors.New("shared binding withdrawn")
 
 // ErrSharedBindingCapacity reports that Bind found no free binding: the
-// profile's Bindings (2 in every product object) are bound, being
+// profile's Bindings (the count the node loaded, 1 to
+// SharedProductMaxBindings; see ProfileWithBindings) are bound, being
 // prepared, or retained until their removed route is recycled. A host shows
 // it as the container's NotReady reason; it clears once a binding is
-// removed and its slot recycled. Changing the limit needs a new product
-// object (new pins).
+// removed and its slot recycled. Changing the count needs a node restart.
 var ErrSharedBindingCapacity = errors.New("shared binding capacity exhausted")
 
 // ErrSharedRetryableRefusal marks every retryable publisher refusal (a

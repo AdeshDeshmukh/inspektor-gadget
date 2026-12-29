@@ -17,13 +17,14 @@
 #endif
 
 #include "shared_pool_opaque_task_open_candidate.h"
+#include "shared_binding_count.h"
 
 /* WORK has one independent credit. No route scratch counter, address token,
  * or copied cgroup tuple is WORK ownership. A BUILDING charge is not ready
  * for execution; its eventual attach/cleanup must be source-owned. */
-_Static_assert(SE_OWK_ACCOUNTS == SE_OC_ACCOUNTS && SE_OWK_QUOTA > 0 &&
+_Static_assert(SE_OWK_ACCOUNTS_MAX == SE_OC_ACCOUNTS_MAX && SE_OWK_QUOTA > 0 &&
 		       SE_OWK_QUOTA <= 64 &&
-		       (__u64)SE_OWK_ACCOUNTS * SE_OWK_QUOTA == SE_OWK_WORKS,
+		       (__u64)SE_OWK_ACCOUNTS_MAX * SE_OWK_QUOTA == SE_OWK_WORKS_MAX,
 	       "opaque WORK partition");
 #define SE_OWK_COOKIE_LIMIT (~(__u64)0 - 1ULL)
 #ifndef SE_OWK_AFTER_PIN
@@ -523,8 +524,11 @@ se_owk_begin(struct se_ol_payload_handle *owner, __u32 work_slot,
 	return SE_OL_OK;
 }
 
-static inline int se_owk_ticket_exact(const struct se_owk_ticket *ticket,
-				      const struct se_ol_payload_handle *owner)
+/* Always inline: with a load-time binding count clang would otherwise emit
+ * this as a function, one call frame over the verifier's 8 (kernel 6.12). */
+static __always_inline int
+se_owk_ticket_exact(const struct se_owk_ticket *ticket,
+		    const struct se_ol_payload_handle *owner)
 {
 	return ticket && owner && ticket->held == 1 && ticket->stage == 0 &&
 	       !ticket->continuation_stage && !ticket->reserved &&

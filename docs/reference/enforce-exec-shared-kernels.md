@@ -90,10 +90,14 @@ limits", "Host contract" and "Accepted residuals: root anchor and mounts"):
   example a 96- or 192-vCPU instance) the shared node is not started and the
   refusal is reported as `ErrSharedNativeUnavailable` (fail closed), so
   there is no shared enforcement on it;
-- at most 32 enforced containers per node, and a fixed TASK quota per
+- at most N enforced containers per node, where N (1 to 32) is the binding
+  count the node was started with (`SharedProductImage.ProfileWithBindings`;
+  the kernel maps cost about 2.4 MiB per binding, 78 MiB at 32), and a
+  fixed TASK quota per
   container (512 in the `g19pkg512` object; node-agent still pins
-  `g19pkg128`, 128 TASKs, until its next IG pin bump adopts `g19pkg512`). Threads count
-  against it. The 33rd binding is refused with `ErrSharedBindingCapacity`;
+  `g19pkg128`, 128 TASKs and always 32 bindings, until its next IG pin bump
+  adopts `g19pkg512`). Threads count
+  against it. Binding N+1 is refused with `ErrSharedBindingCapacity`;
   a container at its TASK quota is reported per binding
   (`SharedBindingStatus.RefusedTask`), and the node is Degraded while a
   container is refused at its own limit;

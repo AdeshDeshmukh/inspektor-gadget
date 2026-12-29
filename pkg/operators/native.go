@@ -56,6 +56,13 @@ const (
 	// so the owner's admission sees them absent. The object digest is
 	// unchanged. Ordinary gadgets ignore it.
 	NativeOmitProgramsKey = "ebpf/native-omit-programs"
+	// NativeMapEntriesKey optionally holds a map[string]uint32 the native
+	// owner installs before instantiation: max_entries for maps of the
+	// image's object, set before the resource manifest is published, so the
+	// owner's admission sees the sizes the load allocates. A name absent
+	// from the collection is skipped; a zero size or another value type
+	// refuses. The object digest is unchanged. Ordinary gadgets ignore it.
+	NativeMapEntriesKey = "ebpf/native-map-entries"
 	// NativeProgramDigestKey holds a string the eBPF operator sets only when
 	// NativeOwnerRequiredKey is true: the lowercase hex sha256 of the eBPF
 	// program layer bytes it loads, recorded before any parsing. A second
@@ -85,6 +92,9 @@ type NativeResources struct {
 	// Constants are the NativeConstantsKey constants set in the
 	// collection (name -> byte size); absent names are not listed.
 	Constants map[string]uint32
+	// ConstantValues are the values of those constants: the ones the load
+	// will set (preflight) or has set (after load).
+	ConstantValues map[string]uint64
 }
 
 // NativeTailCall is one declared PROG_ARRAY slot: Map[Index] = Program.

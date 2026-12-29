@@ -235,6 +235,8 @@ type ebpfInstance struct {
 	nativeTxn bool
 	// nativeConstants are the NativeConstantsKey constants set (name -> size).
 	nativeConstants map[string]uint32
+	// nativeConstantValues are their values.
+	nativeConstantValues map[string]uint64
 
 	// rawDetachers undo BPF_PROG_ATTACH attachments that don't return a Link
 	// (sk_skb stream_parser/verdict). Run on Stop().
@@ -454,6 +456,9 @@ func (i *ebpfInstance) init(gadgetCtx operators.GadgetContext) error {
 		return fmt.Errorf("initializing: %w", err)
 	}
 	i.omitNativePrograms(gadgetCtx)
+	if err := i.setNativeMapEntries(gadgetCtx); err != nil {
+		return fmt.Errorf("initializing: %w", err)
+	}
 
 	// Snapshot only administrator configuration; image metadata and request
 	// parameters never supply or override the BPF admission policy.

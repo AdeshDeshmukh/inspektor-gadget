@@ -289,7 +289,7 @@ func TestExitCreditBPFSource(t *testing.T) {
 		"struct real_owner_exit_tombstone {\n\t__u64 cookie, locator, start;\n\t__u32 slot, stage, flags, account;\n};\n" +
 			"_Static_assert(sizeof(struct real_owner_exit_tombstone) == 40,",
 		// S4: an equal per-binding share, never empty.
-		"#define SE_EXIT_TOMBSTONE_ACCOUNT \\\n\t(SE_EXIT_TOMBSTONE_ENTRIES / SE_PROFILE_BINDINGS)\n" +
+		"#define SE_EXIT_TOMBSTONE_ACCOUNT \\\n\t(SE_MAX_EXIT_TOMBSTONES / SE_MAX_BINDINGS)\n" +
 			"_Static_assert(SE_EXIT_TOMBSTONE_ACCOUNT >= 1,",
 		"if (__sync_add_and_fetch(held, 1) > SE_EXIT_TOMBSTONE_ACCOUNT) {\n\t\t__sync_fetch_and_add(held, -1);\n" +
 			"\t\treal_owner_exit_count(REAL_OWNER_EXIT_ACCOUNT_OVERFLOW);",
@@ -347,8 +347,8 @@ func TestExitCreditBPFSource(t *testing.T) {
 		// U1: the table is its own profile parameter (default 32 x TASKS,
 		// an exact multiple of the bindings).
 		"#ifndef SE_PROFILE_EXIT_TOMBSTONES\n#define SE_PROFILE_EXIT_TOMBSTONES (32 * SE_PROFILE_TASKS)\n#endif\n" +
-			"_Static_assert(SE_PROFILE_EXIT_TOMBSTONES >= SE_PROFILE_BINDINGS &&\n" +
-			"\t\t       SE_PROFILE_EXIT_TOMBSTONES % SE_PROFILE_BINDINGS == 0 &&\n",
+			"_Static_assert(SE_MAX_EXIT_TOMBSTONES >= SE_MAX_BINDINGS &&\n" +
+			"\t\t       SE_MAX_EXIT_TOMBSTONES % SE_MAX_BINDINGS == 0 &&\n",
 		"#define SE_EXIT_TOMBSTONE_ENTRIES SE_PROFILE_EXIT_TOMBSTONES",
 		// task_free: the fallback is skipped only for a consumed tombstone.
 		"#ifdef ENFORCE_EXEC_POOL_OPAQUE_EXIT_CREDIT_CANDIDATE\n" +

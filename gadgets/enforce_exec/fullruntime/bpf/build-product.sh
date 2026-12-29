@@ -13,7 +13,8 @@
 # Usage: build-product.sh [--check] [OUTDIR]     (default OUTDIR: a temp dir)
 #   ENFORCE_EXEC_PRODUCT_BINDINGS  measurement only: the binding count of the
 #     profile (default 32, the product). Any other count builds g19pkg512b<N>
-#     with every per-binding size scaled with it; never a product object.
+#     with every per-binding size scaled with it (its largest count: it also
+#     takes the count at load); never a product object.
 #   ENFORCE_EXEC_PRODUCT_ARCH  amd64 (default) or arm64: the target of the
 #           objects and its CO-RE header. The BPF bytecode does not
 #           depend on the build host, so both are built on the same runner.
@@ -122,7 +123,9 @@ arm64)
 esac
 
 P=-DENFORCE_EXEC_POOL_OPAQUE_
-# The binding count: 32 per node in the product.
+# The largest binding count: 32 per node in the product. The object takes
+# its count (1 to this) at load (SE_PROFILE_BINDINGS_LOAD_TIME,
+# full/shared_binding_count.h); the sizes below are for the largest.
 nbind=${ENFORCE_EXEC_PRODUCT_BINDINGS:-32}
 [[ $nbind =~ ^[1-9][0-9]*$ ]] || { echo "ENFORCE_EXEC_PRODUCT_BINDINGS=$nbind: want a positive count" >&2; exit 2; }
 # The product base and its profile. Per binding: 1 inode fact, 4 accepted
@@ -133,6 +136,7 @@ BASE=(
 	"${P}REAL_POLICY_BRIDGE_CANDIDATE=1" "${P}TERMINAL_RACE_DIAGNOSTIC=1"
 	"${P}READER_BEGIN_PROBE=1" "${P}READER_LIFECYCLE_PROBE=1" "${P}WORK_READER_CATALOGUE_CANDIDATE=1" "${P}WORK_COMPLETION_PROBE=1"
 	"${P}FAILURE_FINAL_RETURN_PROBE=1"
+	-DSE_PROFILE_BINDINGS_LOAD_TIME=1
 	"-DSE_PROFILE_BINDINGS=$nbind" -DSE_PROFILE_TASKS=256 -DSE_PROFILE_SCRATCH=64 -DSE_PROFILE_TASK_QUOTA=128 -DSE_PROFILE_SCRATCH_QUOTA=32
 	"-DSE_PROFILE_ACCEPTED_UIDS=$((4 * nbind))" "-DSE_PROFILE_INODE_FACTS=$nbind" -DSE_PROFILE_INODE_QUOTA=1 -DSE_PROFILE_IMAGES=2 -DSE_PROFILE_IMAGE_QUOTA=1
 	"-DSE_PROFILE_SLOTS_256=$((2 * nbind))" -DSE_PROFILE_SLOTS_1024=0 -DSE_PROFILE_SLOTS_4096=0 -DSE_PROFILE_SLOTS_16384=0

@@ -4,6 +4,7 @@
 #define ENFORCE_EXEC_SHARED_CATALOGUE_KERNEL_H
 #include "shared_route.h"
 #include "shared_catalogue_wire.h"
+#include "shared_binding_count.h"
 #ifndef SE_PROFILE_ACCEPTED_UIDS
 #error "successful-history catalogue requires explicit accepted UID capacity"
 #endif
@@ -11,14 +12,14 @@
  * is never proof by itself: the cell must match the exact scope and UID. */
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_ACCEPTED_UIDS);
+	__uint(max_entries, SE_MAX_ACCEPTED_UIDS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_epoch_cell);
 } se_epoch_bank SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, SE_PROFILE_ACCEPTED_UIDS);
+	__uint(max_entries, SE_MAX_ACCEPTED_UIDS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, struct se_epoch_key);
 	__type(value, __u32);

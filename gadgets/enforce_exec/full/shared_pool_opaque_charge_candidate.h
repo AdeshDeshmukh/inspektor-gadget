@@ -48,8 +48,9 @@ static __attribute__((always_inline)) inline __u32 se_oc_word(__u32 local)
 }
 #define SE_OC_WORD(local) se_oc_word(local)
 #define SE_OC_COOKIE_LIMIT (~(__u64)0 - 1ULL)
-_Static_assert(SE_OC_ACCOUNTS > 0 && SE_OC_QUOTA > 0 &&
-		       (__u64)SE_OC_ACCOUNTS * SE_OC_QUOTA == SE_OL_TASKS,
+#include "shared_binding_count.h"
+_Static_assert(SE_OC_ACCOUNTS_MAX > 0 && SE_OC_QUOTA > 0 &&
+		       (__u64)SE_OC_ACCOUNTS_MAX * SE_OC_QUOTA == SE_OL_TASKS_MAX,
 	       "test-only charged task partition");
 
 enum se_oc_charge_state {
