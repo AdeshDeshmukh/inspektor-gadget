@@ -94,7 +94,9 @@ limits", "Host contract" and "Accepted residuals: root anchor and mounts"):
   count the node was started with (`SharedProductImage.ProfileWithBindings`;
   the kernel maps cost about 2.4 MiB per binding, 78 MiB at 32), and a
   fixed TASK quota per
-  container (512 in the `g19pkg512` object node-agent uses). Threads count
+  container (512 in the `g19pkg512` object; node-agent still pins
+  `g19pkg128`, 128 TASKs and always 32 bindings, until its next IG pin bump
+  adopts `g19pkg512`). Threads count
   against it. Binding N+1 is refused with `ErrSharedBindingCapacity`;
   a container at its TASK quota is reported per binding
   (`SharedBindingStatus.RefusedTask`), and the node is Degraded while a
