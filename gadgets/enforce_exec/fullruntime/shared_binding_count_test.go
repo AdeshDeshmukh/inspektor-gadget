@@ -93,6 +93,31 @@ func TestSharedBindingMapEntries(t *testing.T) {
 	}
 }
 
+// TestSharedBindingMapEntriesEqualPools: two pools of the same size still
+// size every map of both groups (a map keyed by the pool size dropped one).
+func TestSharedBindingMapEntriesEqualPools(t *testing.T) {
+	p, err := SharedProductImages()[0].ProfileWithBindings(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.AcceptedUIDs = p.Scratch
+	if _, err := p.Validate(); err != nil {
+		t.Fatalf("profile with AcceptedUIDs == Scratch: %v", err)
+	}
+	entries, err := sharedBindingMapEntries(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 36 {
+		t.Fatalf("%d maps sized by the binding count, want 36", len(entries))
+	}
+	for _, name := range []string{"se_opaque_work_payload", "se_owk_visit_claims", "se_epoch_bank", "se_epoch_index"} {
+		if entries[name] != uint32(p.Scratch) {
+			t.Errorf("%s: %d entries, want %d", name, entries[name], p.Scratch)
+		}
+	}
+}
+
 // sharedBindingCountNode starts a fake product node with the given profile
 // over the exact manifest loaded for manifestProfile.
 func sharedBindingCountNode(t *testing.T, profile, manifestProfile SharedProfile, edit func(*operators.NativeResources)) (*NodeEnforcer, *sharedFakeNativeHost, error) {

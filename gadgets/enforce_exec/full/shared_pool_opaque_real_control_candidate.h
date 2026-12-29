@@ -26,6 +26,8 @@
 #define SE_OWK_ACCOUNTS SE_PROFILE_BINDINGS
 #define SE_OWK_QUOTA SE_PROFILE_SCRATCH_QUOTA
 #define SE_OWK_WORKS SE_PROFILE_SCRATCH
+/* The SE_MAX_* and *_MAX names below; a no-op when already included. */
+#include "shared_binding_count.h"
 _Static_assert(SE_MAX_BINDINGS == SE_OC_ACCOUNTS_MAX &&
 		       SE_MAX_TASKS == SE_OL_TASKS_MAX &&
 		       SE_PROFILE_TASK_QUOTA == SE_OC_QUOTA &&

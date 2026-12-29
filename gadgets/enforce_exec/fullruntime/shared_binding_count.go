@@ -60,14 +60,19 @@ func sharedBindingMapEntries(p SharedProfile) (map[string]uint32, error) {
 		sharedImageKeysMap:          uint32(p.Images),
 		SharedVerdictRingMap:        uint32(p.verdictRing()),
 	}
-	for count, names := range map[uint64][]string{
-		p.Bindings:     {sharedExecMapCountersMap, "opaque_real_adopt_state", "opaque_real_exit_accounts", "opaque_real_exit_overflow", sharedBindingRootsMap, "se_bindings", sharedImageBindingsMap, "se_k3_routes", "se_opaque_accounts", "se_opaque_work_accounts", "se_route_index", "se_routes"},
-		p.Tasks:        {"opaque_real_adopted", "se_exec_terminal_receipts", "se_exit_held_watch", "se_exit_overflow_marks", "se_ol_visit_claims", "se_opaque_archive", "se_opaque_charges", "se_opaque_keys", "se_opaque_meta", "se_opaque_payload"},
-		p.Scratch:      {"se_opaque_work_charges", "se_opaque_work_meta", "se_opaque_work_payload", "se_owk_visit_claims"},
-		p.AcceptedUIDs: {"se_epoch_bank", "se_epoch_index"},
+	// A slice, not a map keyed by count: two pools of equal size must not
+	// drop one group.
+	for _, g := range []struct {
+		count uint64
+		names []string
+	}{
+		{p.Bindings, []string{sharedExecMapCountersMap, "opaque_real_adopt_state", "opaque_real_exit_accounts", "opaque_real_exit_overflow", sharedBindingRootsMap, "se_bindings", sharedImageBindingsMap, "se_k3_routes", "se_opaque_accounts", "se_opaque_work_accounts", "se_route_index", "se_routes"}},
+		{p.Tasks, []string{"opaque_real_adopted", "se_exec_terminal_receipts", "se_exit_held_watch", "se_exit_overflow_marks", "se_ol_visit_claims", "se_opaque_archive", "se_opaque_charges", "se_opaque_keys", "se_opaque_meta", "se_opaque_payload"}},
+		{p.Scratch, []string{"se_opaque_work_charges", "se_opaque_work_meta", "se_opaque_work_payload", "se_owk_visit_claims"}},
+		{p.AcceptedUIDs, []string{"se_epoch_bank", "se_epoch_index"}},
 	} {
-		for _, name := range names {
-			entries[name] = uint32(count)
+		for _, name := range g.names {
+			entries[name] = uint32(g.count)
 		}
 	}
 	return entries, nil
