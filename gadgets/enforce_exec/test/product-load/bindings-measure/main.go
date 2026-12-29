@@ -6,6 +6,9 @@
 // collection with verifier statistics and reports the load time, each
 // program's verifier stats and stack frames (one per subprogram) and each
 // map's kernel memory (fdinfo memlock).
+// -bindings loads the product object with that binding count (1 to 32);
+// without it the object loads with the count and map sizes it was compiled
+// for.
 // It never runs a program and never pins a map.
 package main
 
@@ -21,6 +24,8 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/rlimit"
+
+	"github.com/inspektor-gadget/inspektor-gadget/gadgets/enforce_exec/fullruntime"
 )
 
 var (
@@ -46,6 +51,7 @@ func memlock(fd int) (uint64, error) {
 
 func run() error {
 	object := flag.String("object", "", "object path")
+	bindings := flag.Int("bindings", 0, "binding count to load the product object with (default: as compiled)")
 	flag.Parse()
 	if *object == "" {
 		return fmt.Errorf("-object required")
@@ -53,6 +59,21 @@ func run() error {
 	spec, err := ebpf.LoadCollectionSpec(*object)
 	if err != nil {
 		return err
+	}
+	if *bindings != 0 {
+		profile, err := fullruntime.SharedProductImages()[0].ProfileWithBindings(*bindings)
+		if err != nil {
+			return err
+		}
+		if err := fullruntime.SetSharedBindingCount(spec, profile); err != nil {
+			return err
+		}
+	} else if v, routes := spec.Variables[fullruntime.SharedBindingCountConstant], spec.Maps["se_routes"]; v != nil && routes != nil {
+		// As compiled: one route per binding. Unset, the count is 0.
+		*bindings = int(routes.MaxEntries)
+		if err := v.Set(routes.MaxEntries); err != nil {
+			return err
+		}
 	}
 	for name, m := range spec.Maps {
 		if m.Pinning != ebpf.PinNone {
@@ -122,8 +143,8 @@ func run() error {
 		mapMem += mem
 		fmt.Printf("map  %-56s type=%s key=%d value=%d max_entries=%d memlock=%d\n", name, m.Type(), m.KeySize(), m.ValueSize(), m.MaxEntries(), mem)
 	}
-	fmt.Printf("TOTAL programs=%d maps=%d load_ms=%d max_verified_insns=%d prog_memlock=%d map_memlock=%d\n",
-		len(progs), len(maps), elapsed.Milliseconds(), maxInsns, progMem, mapMem)
+	fmt.Printf("TOTAL bindings=%d programs=%d maps=%d load_ms=%d max_verified_insns=%d prog_memlock=%d map_memlock=%d\n",
+		*bindings, len(progs), len(maps), elapsed.Milliseconds(), maxInsns, progMem, mapMem)
 	return nil
 }
 

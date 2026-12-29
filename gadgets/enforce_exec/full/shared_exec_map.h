@@ -90,6 +90,7 @@
 #define EM_DEV_ZERO ((1U << 20) | 5U) /* MKDEV(1, 5), kernel dev_t */
 
 #include "shared_exec_map_cells.h"
+#include "shared_binding_count.h"
 struct em_counts {
 	__u64 count[EM_CELLS];
 };
@@ -97,7 +98,7 @@ struct em_counts {
  * slot's lifetime: a reader takes differences. */
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-	__uint(max_entries, SE_ROUTE_CAPACITY);
+	__uint(max_entries, SE_ROUTE_CAPACITY_MAX);
 	__type(key, __u32);
 	__type(value, struct em_counts);
 } exec_map_counters SEC(".maps");

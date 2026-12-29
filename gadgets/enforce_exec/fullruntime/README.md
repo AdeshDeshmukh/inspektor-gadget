@@ -2,7 +2,7 @@
 
 This package is the shared CO-RE exec enforcement engine: one node-wide
 `NodeEnforcer` per node, started with `StartNode`, that loads one product
-object (`g19pkg512`, one CO-RE object for every kernel), binds up to two containers and publishes their compiled policies.
+object (`g19pkg512`, one CO-RE object for every kernel), binds up to 32 containers (the count is chosen at start, see "Geometry limits") and publishes their compiled policies.
 `New()` is the data operator (`enforce-exec-owner`) that claims the shared
 node's host gadget; every other gadget gets no instance from it.
 
@@ -681,17 +681,34 @@ product object and a new qualification.
   so there is **no shared enforcement** on such hosts (for example 96- or
   192-vCPU instances). The product profile sets `PossibleCPUs` to 64.
 
-- **32 bindings per node** in every product object (`SE_PROFILE_BINDINGS=32`):
-  at most 32 enforced containers per node. The 33rd `Bind` is refused with
-  `ErrSharedBindingCapacity` (`TestSharedProductBindingCapacityAttached`).
+- **1 to 32 bindings per node, chosen at start.** The product object is
+  compiled for 32 bindings (`SE_PROFILE_BINDINGS=32`,
+  `SE_PROFILE_BINDINGS_LOAD_TIME`) and takes its count N when it is loaded:
+  the caller passes `SharedProductImage.ProfileWithBindings(N)` as
+  `SharedNodeConfig.Profile` (N outside 1 to `SharedProductMaxBindings` is
+  an error, never clamped; `SharedProductImage.SharedProfile` is N = 32).
+  `WithNodeEnforcer` then sets the object's `se_binding_count` constant and
+  the `max_entries` of the 36 maps that grow with the count
+  (`sharedBindingMapEntries`, `operators.NativeMapEntriesKey`) before the
+  load, so the object and its digest are the same for every N. The node
+  starts only if the loaded object reports the constant set and every one
+  of those maps at the size for N (`validateSharedBindingMaps`). An object
+  loaded without the constant has 0 bindings and refuses every slot.
+  At most N containers are enforced: `Bind` number N+1 is refused with
+  `ErrSharedBindingCapacity` (`TestSharedProductBindingCapacityAttached`,
+  run at 1, 4 and 32), and `NodeEnforcer.BindingSlots` reports N.
   The maps grow with the count and with the TASK quota: measured on 6.12.111
-  and 6.18.54 (amd64, `test/product-load/bindings-measure`), the product
-  object's maps lock 78 MiB of kernel memory (81.8 MB), about 2.4 MiB per
-  binding, allocated at start whether or not the slots are used. The earlier
+  and 6.18.54 (amd64, `test/product-load/bindings-measure -bindings N`), the
+  object's maps lock 4.3 MiB of kernel memory at 1 binding, 20.4 MiB at 8,
+  39.6 MiB at 16 and 78 MiB (81.8 MB) at 32: about 2.4 MiB per
+  binding on top of 2 MiB, allocated at start whether or not the slots
+  are used. The verifier work does not depend on N, except the route
+  recycle program (below). The earlier
   128-TASK object locked 55 MiB; a TASK costs about 2.3 KiB. The route
   recycle program's verifier work grows with the count (its loop over the
-  accepted-UID banks, 4 per binding): 137k of the 1M instruction limit at 32,
-  395k at 64, and above the limit at 128. The locator's 14 slot bits
+  accepted-UID banks, 4 per binding): 143k of the 1M instruction limit at 32
+  (8k at 1, 18k at 8, 38k at 16; 6.12.111), and with a compile-time count
+  395k at 64 and above the limit at 128. The locator's 14 slot bits
   (`SE_OL_SLOT_BITS`) also bound the node at 16384 TASKs, which is exactly
   32 bindings x 512: more bindings at this quota need a wider locator. A removed binding still counts until its route
   is recycled (its TASK credits returned), so a slot can be busy for a short
@@ -706,10 +723,13 @@ product object and a new qualification.
 - **TASK and WORK per binding**: `g19pkg512` 512 / 32, the only product
   profile, which node-agent uses. The TASK quota was 128 until SUB-10935;
   512 costs two programs most of their verifier budget: the `task_alloc`
-  target (`opaque_real_owner_child_target_candidate`) verifies in 764k of
-  the 1M instructions and `opaque_real_adopt_task` in 718k (173k and 127k
-  at 128; 6.12.111 and 6.18.54, within 1 %). Every program loads, so every
-  call chain is within the 512-byte stack. WORK bounds concurrent
+  target (`opaque_real_owner_child_target_candidate`) verifies in 775k of
+  the 1M instructions and `opaque_real_adopt_task` in 729k (173k and 127k
+  at 128; 6.12.111 and 6.18.54, within 1 %; 764k and 718k before the
+  binding count became a load-time value). Every program loads, so every
+  call chain is within the 512-byte stack and the verifier's 8 call frames
+  (`se_owk_ticket_exact` and `se_profile_matches` are always inlined for
+  that: kernel 6.12 refused the ninth frame). WORK bounds concurrent
   evaluations: 32 WORK give a burst of 15 concurrent births without a fail-closed refusal
   (`ConcurrentBirthCapacity`).
 - **A TASK is one task, so threads count.** Adoption adopts every thread
@@ -1104,7 +1124,9 @@ For a measurement only, `ENFORCE_EXEC_PRODUCT_BINDINGS=<N>` makes
 to N bindings (TASK, WORK, inode facts, accepted UIDs, image roots, 2 policy
 objects and 4096 exit tombstones per binding). It is never a product object;
 the default (32) builds the product object.
-`test/product-load/bindings-measure` loads such an object and reports each
+It also takes its count at load, up to N.
+`test/product-load/bindings-measure` loads such an object as compiled (or
+the product object with `-bindings N`) and reports each
 program's verifier statistics and stack frames and each map's memlock, and
 `TestBindingsLeakTickTiming` (build tag `bindings_measure`) times its leak
 tick with no check due (it fails if such a tick reads a charge) and one due

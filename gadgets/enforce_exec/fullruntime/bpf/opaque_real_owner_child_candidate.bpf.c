@@ -8,6 +8,7 @@
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
 #include "se_order.h"
+#include "shared_binding_count.h"
 #define ENFORCE_EXEC_ABI3_DEVELOPMENT 1
 #ifdef ENFORCE_EXEC_POOL_OPAQUE_SOURCE_CAPSULE_CANDIDATE
 #ifndef ENFORCE_EXEC_POOL_OPAQUE_REAL_POLICY_VERDICT_CANDIDATE
@@ -89,9 +90,9 @@ struct se_unevaluated_id {
  * released), so with every binding published one policy object must still be
  * free. The product control refuses the same profile (PolicyObjects <=
  * Bindings) before any allocation. */
-_Static_assert(0ULL + SE_PROFILE_SLOTS_256 + SE_PROFILE_SLOTS_1024 +
+_Static_assert(0ULL + SE_MAX_SLOTS_256 + SE_PROFILE_SLOTS_1024 +
 			       SE_PROFILE_SLOTS_4096 + SE_PROFILE_SLOTS_16384 >
-		       0ULL + SE_PROFILE_BINDINGS,
+		       0ULL + SE_MAX_BINDINGS,
 	       "product object needs a spare policy object for revision");
 /* G019 option C: synchronous WORK return at settle. The settling program
  * returns the exact WORK it just moved to DONE at its own top level
@@ -279,17 +280,18 @@ real_owner_stage_blob(unsigned int, unsigned long long, unsigned int);
 /* Deferred plain storage: the terminal receipt and failure-frame HASHes are
  * sized to the TASK pool. */
 #define SE_DEFERRED_STORAGE_ENTRIES SE_PROFILE_TASKS
-#define SE_TERMINAL_RECEIPT_ENTRIES SE_DEFERRED_STORAGE_ENTRIES
+/* Map sizes are compile-time: the maximum geometry (shared_binding_count.h). */
+#define SE_TERMINAL_RECEIPT_ENTRIES SE_MAX_TASKS
 /* Constructed children (a TASK pool) plus the forks in flight whose target has
  * not yet decided (a WORK pool of headroom); unconstructed children are deleted
  * at the construct site and do not count. */
-#define SE_BIRTH_RECEIPT_ENTRIES (SE_PROFILE_TASKS + SE_OWK_WORKS)
+#define SE_BIRTH_RECEIPT_ENTRIES (SE_MAX_TASKS + SE_OWK_WORKS_MAX)
 /* One frame per charged task, plus up to one per binding for an init adopted
  * mid-exec: its frame opens on adopting (real_owner_adopting_frame) before the
  * adoption charges its TASK, so transiently it is not yet in the charged set.
  * cred_guard_mutex serialises a thread group's execs, so at most one such
  * uncharged frame per adopting binding coincides with the charged set. */
-#define SE_FAILURE_FRAME_ENTRIES (SE_DEFERRED_STORAGE_ENTRIES + SE_PROFILE_BINDINGS)
+#define SE_FAILURE_FRAME_ENTRIES (SE_MAX_TASKS + SE_MAX_BINDINGS)
 #define SE_DEFERRED_STORAGE_REFUSED(index) \
 	do {                               \
 	} while (0)
@@ -607,14 +609,14 @@ static __always_inline void real_owner_reap_event(__u32 kind, __u32 slot,
 #define SE_PROFILE_EXIT_TOMBSTONES (32 * SE_PROFILE_TASKS)
 #endif
 _Static_assert(
-	SE_PROFILE_EXIT_TOMBSTONES >= SE_PROFILE_BINDINGS &&
-		SE_PROFILE_EXIT_TOMBSTONES % SE_PROFILE_BINDINGS == 0 &&
-		SE_PROFILE_EXIT_TOMBSTONES <= (1U << 20),
+	SE_MAX_EXIT_TOMBSTONES >= SE_MAX_BINDINGS &&
+		SE_MAX_EXIT_TOMBSTONES % SE_MAX_BINDINGS == 0 &&
+		SE_MAX_EXIT_TOMBSTONES <= (1U << 20),
 	"exit tombstones must be a multiple of the bindings, at most 2^20");
 #define SE_EXIT_TOMBSTONE_ENTRIES SE_PROFILE_EXIT_TOMBSTONES
 /* Per-binding share of the tombstones (S4: overflow stays in its account). */
 #define SE_EXIT_TOMBSTONE_ACCOUNT \
-	(SE_EXIT_TOMBSTONE_ENTRIES / SE_PROFILE_BINDINGS)
+	(SE_MAX_EXIT_TOMBSTONES / SE_MAX_BINDINGS)
 _Static_assert(SE_EXIT_TOMBSTONE_ACCOUNT >= 1,
 	       "every binding needs at least one exit tombstone");
 #define REAL_OWNER_EXIT_RESERVED 1
@@ -633,7 +635,7 @@ _Static_assert(sizeof(struct real_owner_exit_tombstone) == 40,
 	       "exit tombstone wire");
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, SE_EXIT_TOMBSTONE_ENTRIES);
+	__uint(max_entries, SE_MAX_EXIT_TOMBSTONES);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u64);
 	__type(value, struct real_owner_exit_tombstone);
@@ -712,7 +714,7 @@ struct {
 /* Tombstones held per binding (gauges, SE_EXIT_TOMBSTONE_ACCOUNT each). */
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, __u64);
@@ -723,7 +725,7 @@ struct {
  * could not be set. Status only. */
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_TASKS);
+	__uint(max_entries, SE_MAX_TASKS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, __u64);
@@ -737,7 +739,7 @@ real_owner_xo_gauge(__u32 account);
 #include "shared_exit_overflow.h"
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_exit_overflow_gauge);
@@ -760,7 +762,7 @@ struct real_owner_exit_held {
 };
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_TASKS);
+	__uint(max_entries, SE_MAX_TASKS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct real_owner_exit_held);
@@ -819,9 +821,9 @@ _Static_assert(
  * against the 512-byte combined stack: requalify before widening. */
 #ifdef ENFORCE_EXEC_POOL_OPAQUE_REAL_POLICY_VERDICT_CANDIDATE
 _Static_assert(
-	(__u64)SE_PROFILE_BINDINGS *SE_PROFILE_TASK_QUOTA == SE_PROFILE_TASKS &&
-		(__u64)SE_PROFILE_BINDINGS * SE_PROFILE_SCRATCH_QUOTA ==
-			SE_PROFILE_SCRATCH,
+	(__u64)SE_MAX_BINDINGS *SE_PROFILE_TASK_QUOTA == SE_MAX_TASKS &&
+		(__u64)SE_MAX_BINDINGS * SE_PROFILE_SCRATCH_QUOTA ==
+			SE_MAX_SCRATCH,
 	"verdict TASK/WORK pools must be partitioned exactly per binding");
 /* U1: TASK quota 512 per binding (the thread-sized profile) is measured at
  * 512/16 and 512/32 on 6.12 and 6.18: every root <= 512 bytes once the TASK
@@ -854,7 +856,7 @@ _Static_assert((SE_PROFILE_SCRATCH_QUOTA & (SE_PROFILE_SCRATCH_QUOTA - 1)) == 0,
  * commit under the same lock. */
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_k3_route);
@@ -1356,7 +1358,7 @@ struct se_owk_visit_claim {
 };
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OWK_WORKS);
+	__uint(max_entries, SE_OWK_WORKS_MAX);
 	__type(key, __u32);
 	__type(value, struct se_owk_visit_claim);
 } se_owk_visit_claims SEC(".maps");
@@ -1529,7 +1531,7 @@ static __attribute__((noinline)) void real_owner_work_sync_return(__u32 settled,
 #define REAL_OWNER_TASK_SYNC_STEPS 33
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OL_TASKS);
+	__uint(max_entries, SE_OL_TASKS_MAX);
 	__type(key, __u32);
 	__type(value, struct se_owk_visit_claim);
 } se_ol_visit_claims SEC(".maps");
@@ -5120,7 +5122,7 @@ int opaque_real_owner_alt_request_probe(struct __sk_buff *skb)
 	 (b) * 262144ULL <= (1ULL << 28) ? (1ULL << 28) : \
 					   0ULL)
 #ifndef SE_PROFILE_VERDICT_RING
-#define SE_PROFILE_VERDICT_RING SE_VERDICT_RING_FOR(SE_PROFILE_BINDINGS)
+#define SE_PROFILE_VERDICT_RING SE_VERDICT_RING_FOR(SE_MAX_BINDINGS)
 #endif
 _Static_assert(SE_PROFILE_VERDICT_RING >= 4096ULL &&
 		       SE_PROFILE_VERDICT_RING <= (1ULL << 28) &&
@@ -5734,7 +5736,7 @@ struct se_binding_root {
 _Static_assert(sizeof(struct se_binding_root) == 80, "binding root anchor");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_binding_root);

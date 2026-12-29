@@ -52,6 +52,34 @@ func TestNativeOmitPrograms(t *testing.T) {
 	}
 }
 
+// TestNativeMapEntries: a native owner's max_entries reach the published
+// manifest; an absent map is skipped; a zero size or another value type
+// refuses; another gadget's key is ignored.
+func TestNativeMapEntries(t *testing.T) {
+	run := func(owner bool, value any) (uint32, error) {
+		gc := newResolverGadgetCtx(t, nil)
+		gc.SetVar(operators.NativeOwnerRequiredKey, owner)
+		gc.SetVar(operators.NativeMapEntriesKey, value)
+		i := &ebpfInstance{config: viper.New(), collectionSpec: &ebpf.CollectionSpec{Maps: map[string]*ebpf.MapSpec{"state": {Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 32}}}}
+		err := i.setNativeMapEntries(gc)
+		i.publishNativeResources(gc)
+		v, _ := gc.GetVar(operators.NativeResourcesKey)
+		return v.(*operators.NativeResources).Maps["state"].MaxEntries, err
+	}
+	if got, err := run(true, map[string]uint32{"state": 4, "absent": 9}); err != nil || got != 4 {
+		t.Fatalf("owner: %d entries, %v; want 4", got, err)
+	}
+	if got, err := run(false, map[string]uint32{"state": 4}); err != nil || got != 32 {
+		t.Fatalf("no owner: %d entries, %v; want 32 unchanged", got, err)
+	}
+	if got, err := run(true, map[string]uint32{"state": 0}); err == nil || got != 32 {
+		t.Fatalf("zero size: %d entries, %v; want a refusal and 32", got, err)
+	}
+	if got, err := run(true, map[string]int{"state": 4}); err == nil || got != 32 {
+		t.Fatalf("wrong type: %d entries, %v; want a refusal and 32", got, err)
+	}
+}
+
 func TestNativeAttachmentGuard(t *testing.T) {
 	var err error
 	info := &link.Info{ID: 9, Program: 7}

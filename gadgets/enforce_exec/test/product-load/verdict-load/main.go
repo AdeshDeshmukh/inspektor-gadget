@@ -35,6 +35,8 @@ import (
 	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/rlimit"
 	"golang.org/x/sys/unix"
+
+	"github.com/inspektor-gadget/inspektor-gadget/gadgets/enforce_exec/fullruntime"
 )
 
 func kernelCheck() (string, error) {
@@ -76,6 +78,14 @@ func run() error {
 	spec, err := ebpf.LoadCollectionSpec(*object)
 	if err != nil {
 		return err
+	}
+	// A product object takes its binding count at load: check it with the
+	// largest, which the verifier works hardest on. Unset, it is 0 and
+	// every loop over the bindings is verified empty.
+	if _, ok := spec.Variables[fullruntime.SharedBindingCountConstant]; ok {
+		if err := fullruntime.SetSharedBindingCount(spec, fullruntime.SharedProductImages()[0].SharedProfile); err != nil {
+			return err
+		}
 	}
 	names := make([]string, 0, len(spec.Programs))
 	for name, p := range spec.Programs {

@@ -45,6 +45,31 @@ func (i *ebpfInstance) omitNativePrograms(gc operators.GadgetContext) {
 	}
 }
 
+// setNativeMapEntries sets the max_entries the native owner chose for maps
+// of its object (operators.NativeMapEntriesKey).
+func (i *ebpfInstance) setNativeMapEntries(gc operators.GadgetContext) error {
+	if owner, _ := gc.GetVar(operators.NativeOwnerRequiredKey); owner != true {
+		return nil
+	}
+	value, exists := gc.GetVar(operators.NativeMapEntriesKey)
+	if !exists {
+		return nil
+	}
+	entries, ok := value.(map[string]uint32)
+	if !ok {
+		return fmt.Errorf("invalid native map entries %T", value)
+	}
+	for name, n := range entries {
+		if n == 0 {
+			return fmt.Errorf("native map %s: zero max_entries", name)
+		}
+		if m, ok := i.collectionSpec.Maps[name]; ok {
+			m.MaxEntries = n
+		}
+	}
+	return nil
+}
+
 func (i *ebpfInstance) publishNativeResources(gc operators.GadgetContext) {
 	if _, exists := gc.GetVar(operators.NativeResourcesKey); exists {
 		// Native ownership supports one collection only. Keep this invalidation

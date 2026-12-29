@@ -176,9 +176,27 @@ var sharedProductProfiles = []struct {
 	Task, Work uint64
 }{{"g19pkg512", 512, 32}}
 
-// sharedProductBindings is the binding count of every product object
-// (build-product.sh): at most 32 enforced containers per node.
+// sharedProductBindings is the binding count every product object is
+// compiled for (build-product.sh): at most 32 enforced containers per node.
+// A node may load it with fewer (ProfileWithBindings).
 const sharedProductBindings = 32
+
+// SharedProductMaxBindings is the largest binding count of a product node:
+// 32 x 512 TASKs is all the object's 14-bit TASK locator can address.
+const SharedProductMaxBindings = sharedProductBindings
+
+// ProfileWithBindings returns the image's profile for a node that binds at
+// most n containers at once (1 to SharedProductMaxBindings): every
+// per-binding pool and map is sized for n, so a smaller n uses less kernel
+// memory. Any other n is refused, never clamped. Pass the result as
+// SharedNodeConfig.Profile; the object and its digest are the same for
+// every n.
+func (i SharedProductImage) ProfileWithBindings(n int) (SharedProfile, error) {
+	if n < 1 || n > SharedProductMaxBindings {
+		return SharedProfile{}, fmt.Errorf("%d binding slots: the product object allows 1 to %d", n, SharedProductMaxBindings)
+	}
+	return i.SharedProfile.withBindings(uint64(n))
+}
 
 // sharedProductImageProfile is the SharedProfile of the product q(task,
 // work) object. Its geometry is compiled into the object and annotated on

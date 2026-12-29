@@ -8,7 +8,8 @@
 #if !defined(SE_OL_TASKS) || !defined(SE_OC_ACCOUNTS) || !defined(SE_OC_QUOTA)
 #error "opaque TASK map geometry must be explicit"
 #endif
-_Static_assert((__u64)SE_OC_ACCOUNTS *SE_OC_QUOTA == SE_OL_TASKS,
+#include "shared_binding_count.h"
+_Static_assert((__u64)SE_OC_ACCOUNTS_MAX *SE_OC_QUOTA == SE_OL_TASKS_MAX,
 	       "opaque TASK account partition");
 
 /* One original-key HASH locator plus fixed TASK and WORK owners. A selected
@@ -16,28 +17,28 @@ _Static_assert((__u64)SE_OC_ACCOUNTS *SE_OC_QUOTA == SE_OL_TASKS,
  * address-keyed TASK/WORK maps. Both zero sources are frozen before attach. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, SE_OL_TASKS);
+	__uint(max_entries, SE_OL_TASKS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u64);
 	__type(value, __u64);
 } se_opaque_keys SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OL_TASKS);
+	__uint(max_entries, SE_OL_TASKS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, __u64);
 } se_opaque_archive SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OL_TASKS);
+	__uint(max_entries, SE_OL_TASKS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_ol_meta);
 } se_opaque_meta SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OL_TASKS);
+	__uint(max_entries, SE_OL_TASKS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_pool_task_wire);
@@ -51,14 +52,14 @@ struct {
 } se_opaque_payload_zero SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OC_ACCOUNTS);
+	__uint(max_entries, SE_OC_ACCOUNTS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_oc_account);
 } se_opaque_accounts SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OL_TASKS);
+	__uint(max_entries, SE_OL_TASKS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_oc_charge);
@@ -75,20 +76,20 @@ struct {
 	!defined(SE_OWK_WORKS)
 #error "opaque WORK map geometry must be explicit"
 #endif
-_Static_assert(SE_OWK_ACCOUNTS == SE_OC_ACCOUNTS && SE_OWK_QUOTA > 0 &&
+_Static_assert(SE_OWK_ACCOUNTS_MAX == SE_OC_ACCOUNTS_MAX && SE_OWK_QUOTA > 0 &&
 		       SE_OWK_QUOTA <= 64 &&
-		       (__u64)SE_OWK_ACCOUNTS * SE_OWK_QUOTA == SE_OWK_WORKS,
+		       (__u64)SE_OWK_ACCOUNTS_MAX * SE_OWK_QUOTA == SE_OWK_WORKS_MAX,
 	       "opaque WORK account partition");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OWK_ACCOUNTS);
+	__uint(max_entries, SE_OWK_ACCOUNTS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_owk_account);
 } se_opaque_work_accounts SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OWK_WORKS);
+	__uint(max_entries, SE_OWK_WORKS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_owk_charge);
@@ -102,14 +103,14 @@ struct {
 } se_opaque_work_sequence SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OWK_WORKS);
+	__uint(max_entries, SE_OWK_WORKS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_owk_meta);
 } se_opaque_work_meta SEC(".maps");
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_OWK_WORKS);
+	__uint(max_entries, SE_OWK_WORKS_MAX);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_owk_payload);

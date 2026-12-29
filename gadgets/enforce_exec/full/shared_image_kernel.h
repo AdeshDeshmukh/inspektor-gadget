@@ -3,17 +3,18 @@
 #ifndef ENFORCE_EXEC_SHARED_IMAGE_KERNEL_H
 #define ENFORCE_EXEC_SHARED_IMAGE_KERNEL_H
 #include "shared_image.h"
+#include "shared_binding_count.h"
 #if !defined(SE_PROFILE_IMAGES) || !defined(SE_PROFILE_IMAGE_QUOTA) || \
 	!defined(SE_PROFILE_BINDINGS)
 #error "shared image key-cell pool and quota must be explicit"
 #endif
-_Static_assert(SE_PROFILE_IMAGES > 0 && SE_PROFILE_IMAGES <= 0xffffffffULL &&
+_Static_assert(SE_MAX_IMAGES > 0 && SE_MAX_IMAGES <= 0xffffffffULL &&
 		       SE_PROFILE_IMAGE_QUOTA > 0 &&
 		       SE_PROFILE_IMAGE_QUOTA <= 0xffffffffULL &&
-		       SE_PROFILE_BINDINGS > 0 &&
-		       SE_PROFILE_BINDINGS <= 0xffffffffULL &&
-		       (0ULL + SE_PROFILE_BINDINGS) * SE_PROFILE_IMAGE_QUOTA <=
-			       SE_PROFILE_IMAGES,
+		       SE_MAX_BINDINGS > 0 &&
+		       SE_MAX_BINDINGS <= 0xffffffffULL &&
+		       (0ULL + SE_MAX_BINDINGS) * SE_PROFILE_IMAGE_QUOTA <=
+			       SE_MAX_IMAGES,
 	       "image reservations exceed fixed key-cell pool");
 
 struct se_image_map_key {
@@ -24,7 +25,7 @@ _Static_assert(sizeof(struct se_image_map_key) == 24,
 	       "shared image key layout");
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, SE_PROFILE_IMAGES);
+	__uint(max_entries, SE_MAX_IMAGES);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, struct se_image_map_key);
 	__type(value, __u8);

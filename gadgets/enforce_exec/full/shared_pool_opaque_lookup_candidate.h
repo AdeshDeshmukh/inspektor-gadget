@@ -24,7 +24,8 @@
 #define SE_OL_SLOT_MASK ((1ULL << SE_OL_SLOT_BITS) - 1ULL)
 #define SE_OL_MAX_GENERATION ((1ULL << (64U - SE_OL_SLOT_BITS)) - 1ULL)
 #define SE_OL_U32_MAX ((__u32)~0U)
-_Static_assert(SE_OL_TASKS > 0 && SE_OL_TASKS <= (1U << SE_OL_SLOT_BITS),
+#include "shared_binding_count.h"
+_Static_assert(SE_OL_TASKS_MAX > 0 && SE_OL_TASKS_MAX <= (1U << SE_OL_SLOT_BITS),
 	       "opaque locator TASK geometry");
 
 enum se_ol_result {

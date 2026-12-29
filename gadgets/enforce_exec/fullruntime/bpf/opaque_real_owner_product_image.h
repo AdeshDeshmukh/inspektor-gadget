@@ -56,7 +56,7 @@ _Static_assert(SE_PROFILE_IMAGE_QUOTA <= 128,
 
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, SE_PROFILE_BINDINGS);
+	__uint(max_entries, SE_MAX_BINDINGS);
 	__uint(map_flags, BPF_F_RDONLY);
 	__type(key, __u32);
 	__type(value, struct se_binding_images);

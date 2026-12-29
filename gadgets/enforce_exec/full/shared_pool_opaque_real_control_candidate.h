@@ -26,10 +26,10 @@
 #define SE_OWK_ACCOUNTS SE_PROFILE_BINDINGS
 #define SE_OWK_QUOTA SE_PROFILE_SCRATCH_QUOTA
 #define SE_OWK_WORKS SE_PROFILE_SCRATCH
-_Static_assert(SE_PROFILE_BINDINGS == SE_OC_ACCOUNTS &&
-		       SE_PROFILE_TASKS == SE_OL_TASKS &&
+_Static_assert(SE_MAX_BINDINGS == SE_OC_ACCOUNTS_MAX &&
+		       SE_MAX_TASKS == SE_OL_TASKS_MAX &&
 		       SE_PROFILE_TASK_QUOTA == SE_OC_QUOTA &&
-		       SE_PROFILE_SCRATCH == SE_OWK_WORKS &&
+		       SE_MAX_SCRATCH == SE_OWK_WORKS_MAX &&
 		       SE_PROFILE_SCRATCH_QUOTA == SE_OWK_QUOTA,
 	       "real-control opaque owner must match the shared profile");
 
