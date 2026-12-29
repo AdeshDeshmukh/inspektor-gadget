@@ -4,7 +4,8 @@
 // Command bindings-measure is a test-only measurement of an enforce_exec
 // product object on a disposable test machine: it loads (never attaches) the
 // collection with verifier statistics and reports the load time, each
-// program's verifier stats and each map's kernel memory (fdinfo memlock).
+// program's verifier stats and stack frames (one per subprogram) and each
+// map's kernel memory (fdinfo memlock).
 // It never runs a program and never pins a map.
 package main
 
@@ -25,6 +26,8 @@ import (
 var (
 	processedRe = regexp.MustCompile(`processed (\d+) insns \(limit (\d+)\) max_states_per_insn (\d+) total_states (\d+) peak_states (\d+)`)
 	timeRe      = regexp.MustCompile(`verification time (\d+) usec`)
+	// One frame size per subprogram, the entry program first.
+	stackRe = regexp.MustCompile(`stack depth ([\d+]+)`)
 )
 
 // memlock reads the memlock line of fd's /proc/self/fdinfo entry.
@@ -92,12 +95,16 @@ func run() error {
 		if m := timeRe.FindStringSubmatch(p.VerifierLog); m != nil {
 			usec = m[1]
 		}
+		stack := "?"
+		if m := stackRe.FindStringSubmatch(p.VerifierLog); m != nil {
+			stack = m[1]
+		}
 		mem, err := memlock(p.FD())
 		if err != nil {
 			return err
 		}
 		progMem += mem
-		fmt.Printf("prog %-56s verified_insns=%s %s verify_usec=%s memlock=%d\n", name, insns, stats, usec, mem)
+		fmt.Printf("prog %-56s verified_insns=%s %s verify_usec=%s memlock=%d stack_depth=%s\n", name, insns, stats, usec, mem, stack)
 	}
 
 	maps := make([]string, 0, len(coll.Maps))

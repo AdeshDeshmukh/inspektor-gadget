@@ -50,10 +50,10 @@ runc. They load BPF LSM programs and start and remove containers.
 
    ```sh
    export IG_SHARED_PRODUCT_LAYOUT=$PWD/bundle/layout
-   export IG_SHARED_PRODUCT_IMAGE=local/shared-product:pkg128
-   export IG_SHARED_PRODUCT_OBJECT=$PWD/bundle/objects/g19pkg128.bpf.o
-   export IG_SHARED_PRODUCT_OBJECT_SHA256=$(awk '$1 == "g19pkg128" { print $2 }' bundle/objects.tsv)
-   export IG_SHARED_PRODUCT_PROFILE=128
+   export IG_SHARED_PRODUCT_IMAGE=local/shared-product:pkg512
+   export IG_SHARED_PRODUCT_OBJECT=$PWD/bundle/objects/g19pkg512.bpf.o
+   export IG_SHARED_PRODUCT_OBJECT_SHA256=$(awk '$1 == "g19pkg512" { print $2 }' bundle/objects.tsv)
+   export IG_SHARED_PRODUCT_PROFILE=512
    export IG_ANCHOR_ROOT_IMAGE=enforce-exec-anchor-root:latest
    export IG_ANCHOR_ROOT_HOST_HELPER=/h/k    # optional: K2 mount stack depths
    export IG_ANCHOR_ROOT_BINDS=500           # K2 binds per class (default 500)

@@ -25,7 +25,7 @@ annotations:
   enforce-exec-owner-development: "true"
   enforce-exec-shared-profile: "1"
   # Geometry of sharedProductTestProfile: the product objects'
-  # q(128,32) build, 32 bindings x 128 TASK / 32 WORK = 4096 TASK / 1024 WORK
+  # q(512,32) build, 32 bindings x 512 TASK / 32 WORK = 16384 TASK / 1024 WORK
   # node-wide (checked against the loaded map sizes at admission). 32 WORK
   # per binding: burst capacity (W-1)/2 = 15 >= the 8 zero-gated streams
   # (the WORK quota must be a power of two; 16 gave 7).
@@ -35,10 +35,10 @@ annotations:
   enforce-exec-shared-image-quota: "128"
   enforce-exec-shared-inode-facts: "32"
   enforce-exec-shared-inode-quota: "1"
-  enforce-exec-shared-tasks: "4096"
+  enforce-exec-shared-tasks: "16384"
   enforce-exec-shared-scratch: "1024"
   enforce-exec-shared-accepted-uids: "128"
-  enforce-exec-shared-task-quota: "128"
+  enforce-exec-shared-task-quota: "512"
   enforce-exec-shared-scratch-quota: "32"
   enforce-exec-shared-bindings: "32"
   # Burst-sized credit-at-exit tombstone table (SE_PROFILE_EXIT_TOMBSTONES):

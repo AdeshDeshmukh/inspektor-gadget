@@ -21,8 +21,8 @@ func TestImagesObjectSHA256(t *testing.T) {
 	}{
 		{"recorded", `[
   {
-    "profile": "g19pkg128",
-    "image": "enforce-exec-shared:g19pkg128",
+    "profile": "g19pkg512",
+    "image": "enforce-exec-shared:g19pkg512",
     "platforms": [
       {
         "arch": "amd64",
@@ -37,7 +37,7 @@ func TestImagesObjectSHA256(t *testing.T) {
 ]`, sum("a")},
 		{"arch of an earlier platform", `[
   {
-    "profile": "g19pkg128",
+    "profile": "g19pkg512",
     "platforms": [
       {
         "arch": "amd64"
@@ -50,7 +50,7 @@ func TestImagesObjectSHA256(t *testing.T) {
 ]`, ""},
 		{"profile of an earlier image", `[
   {
-    "profile": "g19pkg128",
+    "profile": "g19pkg512",
     "platforms": []
   },
   {
@@ -64,7 +64,7 @@ func TestImagesObjectSHA256(t *testing.T) {
 ]`, ""},
 		{"two entries", `[
   {
-    "profile": "g19pkg128",
+    "profile": "g19pkg512",
     "platforms": [
       {
         "arch": "amd64",
@@ -79,7 +79,7 @@ func TestImagesObjectSHA256(t *testing.T) {
 ]`, ""},
 		{"not a sha256", `[
   {
-    "profile": "g19pkg128",
+    "profile": "g19pkg512",
     "platforms": [
       {
         "arch": "amd64",
@@ -94,7 +94,7 @@ func TestImagesObjectSHA256(t *testing.T) {
 			if err := os.WriteFile(f, []byte(tc.json+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			out, err := exec.Command("bash", "-c", `. ./common.sh && images_object_sha256 "$1" g19pkg128 amd64`, "bash", f).Output()
+			out, err := exec.Command("bash", "-c", `. ./common.sh && images_object_sha256 "$1" g19pkg512 amd64`, "bash", f).Output()
 			if err != nil {
 				t.Fatal(err)
 			}

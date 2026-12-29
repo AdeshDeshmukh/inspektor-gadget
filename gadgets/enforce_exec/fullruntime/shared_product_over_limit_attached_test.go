@@ -18,13 +18,13 @@ import (
 )
 
 // TestAuditOverLimitAttached: an Audit container forks more live children
-// than its TASK share (IG_OVER_LIMIT_CHILDREN, default 140, with the profile's
-// 128). The forks over the limit run unchecked, so the binding stays at its
+// than its TASK share (IG_OVER_LIMIT_CHILDREN, default 524, with the profile's
+// 512). The forks over the limit run unchecked, so the binding stays at its
 // TASK own-limit (RefusedTaskActive) for as long as they live, also well past
 // the 60 s refusal window, and clears once they have exited. Environment as
 // for TestAnchorRootUserNSAttached.
 func TestAuditOverLimitAttached(t *testing.T) {
-	children := envInt(t, "IG_OVER_LIMIT_CHILDREN", 140)
+	children := envInt(t, "IG_OVER_LIMIT_CHILDREN", 524)
 	e := anchorRootStart(t)
 	id, err := anchorRootDocker("run", "-d", "--tmpfs", "/w:exec,mode=755", e.image, "/h/k", "holds", "/w/go", "/w/stop", strconv.Itoa(children))
 	if err != nil {

@@ -19,7 +19,7 @@ import (
 
 // TestExitedPastTombstoneShareAttached: an Audit container forks more
 // children than its exit-tombstone share and its TASK share together
-// (IG_ZOMBIE_CHILDREN, default 4096 + 128 + 16 for the 128 profile) and does
+// (IG_ZOMBIE_CHILDREN, default 4096 + 512 + 16 for the 512 profile) and does
 // not reap them. Past the tombstone share each exited child keeps its TASK
 // charge, so the binding reports them as Unreaped, also well past the 60 s
 // refusal window; the container's cgroup.threads lists none of them. Once the
@@ -27,7 +27,7 @@ import (
 // before the forks (the parent's own). Environment as
 // for TestAnchorRootUserNSAttached.
 func TestExitedPastTombstoneShareAttached(t *testing.T) {
-	children := envInt(t, "IG_ZOMBIE_CHILDREN", 4096+128+16)
+	children := envInt(t, "IG_ZOMBIE_CHILDREN", 4096+512+16)
 	e := anchorRootStart(t)
 	id, err := anchorRootDocker("run", "-d", "--tmpfs", "/w:exec,mode=755", e.image, "/h/k", "zombies", "/w/go", "/w/stop", strconv.Itoa(children))
 	if err != nil {

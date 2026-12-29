@@ -47,7 +47,7 @@ func TestBindingsLeakTickTiming(t *testing.T) {
 		t.Cleanup(func() { m.Close() })
 		return m
 	}
-	const task, work = 128, 32
+	const task, work = 512, 32
 	c := &productCommander{profile: SharedProfile{
 		Bindings: n, Tasks: n * task, Scratch: n * work,
 		PerBinding: SharedQuota{Tasks: task, Scratch: work}, ExitTombstones: 4096 * n,

@@ -13,7 +13,7 @@
 #   host.sh all    <run-dir> <ssh-target>   build, remote, judge
 #
 #   PRODUCT_LOAD_PROFILES   profiles of the per-profile steps (common.sh;
-#                           default and only profile: 128)
+#                           default and only profile: 512)
 #   PRODUCT_LOAD_PARTIAL=1  allow a narrowed judge: a profile subset or
 #                           PRODUCT_LOAD_JUDGE_GROUPS. Without it, judge requires
 #                           every group and profile (exactly PRODUCT_LOAD_FULL_ROWS rows).

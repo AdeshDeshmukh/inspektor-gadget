@@ -174,7 +174,7 @@ const sharedProductImageRepository = "enforce-exec-shared"
 var sharedProductProfiles = []struct {
 	Name       string
 	Task, Work uint64
-}{{"g19pkg128", 128, 32}}
+}{{"g19pkg512", 512, 32}}
 
 // sharedProductBindings is the binding count of every product object
 // (build-product.sh): at most 32 enforced containers per node.
@@ -217,7 +217,7 @@ func sharedProductImageName(profile string) string {
 // objects and the image are built from source with every build, and the
 // consumer records the digests of the image it ships.
 type SharedProductImage struct {
-	// Profile names the object geometry (g19pkg128).
+	// Profile names the object geometry (g19pkg512).
 	Profile string
 	// Image is the local image reference in an image archive (tracers.tar):
 	// enforce-exec-shared:<profile>.
@@ -254,7 +254,7 @@ type BuiltSharedProductImage struct {
 }
 
 // SharedProductImages returns every product image, one per profile, in
-// profile order (g19pkg128 only).
+// profile order (g19pkg512 only).
 func SharedProductImages() []SharedProductImage {
 	out := make([]SharedProductImage, 0, len(sharedProductProfiles))
 	for _, q := range sharedProductProfiles {

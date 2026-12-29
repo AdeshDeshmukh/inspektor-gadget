@@ -1604,7 +1604,7 @@ jobs:
 
   test-enforce-exec-product-objects:
     name: Exec enforcement product objects build reproducibly
-    # Builds g19pkg128 for amd64 and arm64 (stage 1: one CO-RE
+    # Builds g19pkg512 for amd64 and arm64 (stage 1: one CO-RE
     # object per architecture for every kernel) with the pinned
     # toolchain (Debian clang-21 1:21.1.8-3~bpo13+2 and libbpf-dev 1:1.5.0-3,
     # every package from one snapshot.debian.org timestamp; the BPF bytecode
@@ -1695,7 +1695,7 @@ jobs:
     - name: Check the gate's kfunc list against the objects
       env:
         CGO_ENABLED: "0"
-        IG_ENFORCE_EXEC_PRODUCT_OBJECTS: /tmp/product-images/objects/amd64/g19pkg128.bpf.o,/tmp/product-images/objects/arm64/g19pkg128.bpf.o
+        IG_ENFORCE_EXEC_PRODUCT_OBJECTS: /tmp/product-images/objects/amd64/g19pkg512.bpf.o,/tmp/product-images/objects/arm64/g19pkg512.bpf.o
       run: go test -tags enforce_exec_product_objects -count=1 -run '^TestProductKfuncsMatchObjects$' ./gadgets/enforce_exec/fullruntime/
     # The objects are in the artifact too: test-enforce-exec-product-load
     # loads them, after checking each against product-images.json.
