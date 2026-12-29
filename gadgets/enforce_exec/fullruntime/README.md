@@ -729,14 +729,16 @@ How the host sees it:
   the container's NotReady reason.
 - TASK capacity: each refused (Strict) or unevaluated (Audit) birth at the
   container's own TASK or WORK share is counted per binding
-  (`se_binding_roots`: `SharedBindingStatus.RefusedTask` / `RefusedWork`
-  are the binding's cumulative counts; `RefusedTaskActive` /
-  `RefusedWorkActive` are true for 60 s after the last refusal, and
-  `RefusedTaskActive` also while `OverLimitHeld` reports an Audit binding
-  whose unchecked tasks still run. The counts and both flags hold only with
-  `RefusalsKnown`: when it is false the counter could not be read, and a
-  false flag then means unknown, not cleared. `OverLimitHeld` is reported
-  independent of `RefusalsKnown`; see "Fail-closed accounting").
+  (`se_binding_roots`: `SharedBindingStatus.RefusedTask` / `RefusedWork`,
+  cumulative counts read at `Inspect`, valid only with `RefusalsKnown`).
+  `RefusedTaskActive` / `RefusedWorkActive` come from the last leak poll:
+  a refusal within the 60 s window (TASK also while the Audit hold is set),
+  and only with `RefusalsKnown`, so a false flag can mean unknown or not yet
+  polled. `OverLimitHeld` is a conservative Audit hold, not proof that
+  unchecked tasks still run: it can stay set while the census reads 0 inside
+  the window or cannot be read. The observed count is `OverLimitRunning`,
+  valid only with `OverLimitKnown`. The full rules are on `SharedBindingStatus`
+  (`shared_node.go`); see "Fail-closed accounting".
   The host reports it as the container's own limit. In the node's fail-closed
   rate witness these refusals are the QUOTA cell (`FailClosedRateQuota`,
   cell 14; not the `quota-limit` class 0, which is in Total), outside
