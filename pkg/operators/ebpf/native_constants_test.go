@@ -86,6 +86,9 @@ func TestNativeConstants(t *testing.T) {
 	if fmt.Sprint(i.nativeResources().Constants) != "map[c32:4 c64:8]" {
 		t.Fatalf("reported constants %v", i.nativeResources().Constants)
 	}
+	if got := i.nativeResources().ConstantValues; fmt.Sprint(got) != fmt.Sprint(map[string]uint64{"c32": 3, "c64": 1 << 40}) {
+		t.Fatalf("reported constant values after load %v", got)
+	}
 	if i, err := run(t, nil); err != nil {
 		t.Fatal(err)
 	} else if err := i.collectionSpec.Variables["c32"].Get(&got); err != nil || got != 7 {
@@ -117,6 +120,9 @@ func TestNativeConstantsAdmission(t *testing.T) {
 	preflight, ok := value.(*operators.NativeResources)
 	if !ok || fmt.Sprint(preflight.Constants) != "map[c32:4 c64:8]" {
 		t.Fatalf("preflight manifest constants %+v", value)
+	}
+	if fmt.Sprint(preflight.ConstantValues) != "map[c32:3 c64:5]" {
+		t.Fatalf("preflight constant values %v", preflight.ConstantValues)
 	}
 	var got uint32
 	if err := i.collectionSpec.Variables["c32"].Get(&got); err != nil || got != 7 {

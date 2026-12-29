@@ -96,11 +96,16 @@ func sharedInstallBindingCount(gc operators.GadgetContext, p SharedProfile) {
 // SetSharedBindingCount makes spec, a product object, load with p's binding
 // count, as a node does through StartNode: for the loaders that load the
 // object themselves (the load check and the measurement tool). A spec without
-// the count constant or without one of the sized maps is refused.
+// the count constant or without one of the sized maps, or a profile with
+// more bindings than the object was compiled for (its se_routes entries), is
+// refused and leaves spec unchanged.
 func SetSharedBindingCount(spec *ebpf.CollectionSpec, p SharedProfile) error {
 	v, ok := spec.Variables[SharedBindingCountConstant]
 	if !ok || !v.Constant() || v.Size() != 4 {
 		return fmt.Errorf("object has no 4-byte constant %s", SharedBindingCountConstant)
+	}
+	if routes := spec.Maps["se_routes"]; routes != nil && p.Bindings > uint64(routes.MaxEntries) {
+		return fmt.Errorf("profile asks for %d bindings, the object was compiled for %d", p.Bindings, routes.MaxEntries)
 	}
 	entries, err := sharedBindingMapEntries(p)
 	if err != nil {
@@ -119,11 +124,15 @@ func SetSharedBindingCount(spec *ebpf.CollectionSpec, p SharedProfile) error {
 
 // validateSharedBindingMaps requires every map sized by the binding count to
 // hold exactly the profile's entries in the final collection, and the count
-// itself to be set as a constant. A product object whose maps and count
-// disagree never loads.
+// itself to be set as a constant with the profile's value. A product object
+// whose maps and count disagree never loads.
 func validateSharedBindingMaps(p SharedProfile, resources *operators.NativeResources) error {
 	if got, ok := resources.Constants[SharedBindingCountConstant]; !ok || got != 4 {
 		return fmt.Errorf("product object native constant %s not set as a 4-byte constant", SharedBindingCountConstant)
+	}
+	// The maps alone do not bound the slots the programs use: the count does.
+	if got, ok := resources.ConstantValues[SharedBindingCountConstant]; !ok || got != p.Bindings {
+		return fmt.Errorf("product object native constant %s is %d (reported %t), the profile has %d bindings", SharedBindingCountConstant, got, ok, p.Bindings)
 	}
 	entries, err := sharedBindingMapEntries(p)
 	if err != nil {

@@ -81,7 +81,7 @@ func (i *ebpfInstance) publishNativeResources(gc operators.GadgetContext) {
 	r := i.nativeResources()
 	// Preflight admission runs before load: report the constants the load
 	// will set (an invalid set reports none; the load then refuses it).
-	r.Constants, _ = i.nativeConstantPlan(gc, false)
+	r.Constants, r.ConstantValues, _ = i.nativeConstantPlan(gc, false)
 	gc.SetVar(operators.NativeResourcesKey, r)
 }
 
@@ -96,6 +96,7 @@ func (i *ebpfInstance) nativeResources() *operators.NativeResources {
 	// Invalid declarations are refused by validateNativeResources.
 	r.TailCalls, _ = i.nativeTailCalls()
 	r.Constants = maps.Clone(i.nativeConstants)
+	r.ConstantValues = maps.Clone(i.nativeConstantValues)
 	return r
 }
 
@@ -117,19 +118,19 @@ func nativeMapResource(m *ebpf.MapSpec, depth int) operators.NativeMapResource {
 // (operators.NativeConstantsKey) in the final collection spec and records
 // the ones it set (name -> byte size) for native admission.
 func (i *ebpfInstance) applyNativeConstants(gc operators.GadgetContext) error {
-	applied, err := i.nativeConstantPlan(gc, true)
-	i.nativeConstants = applied
+	var err error
+	i.nativeConstants, i.nativeConstantValues, err = i.nativeConstantPlan(gc, true)
 	return err
 }
 
 // nativeConstantPlan checks the NativeConstantsKey constants against the
-// collection spec and returns the ones present (name -> byte size), setting
-// them when apply. Preflight (publishNativeResources) and load share it, so
+// collection spec and returns the ones present (name -> byte size, and
+// name -> value), setting them when apply. Preflight (publishNativeResources) and load share it, so
 // admission sees exactly the constants the load sets.
-func (i *ebpfInstance) nativeConstantPlan(gc operators.GadgetContext, apply bool) (map[string]uint32, error) {
+func (i *ebpfInstance) nativeConstantPlan(gc operators.GadgetContext, apply bool) (map[string]uint32, map[string]uint64, error) {
 	value, exists := gc.GetVar(operators.NativeConstantsKey)
 	if !exists {
-		return nil, nil
+		return nil, nil, nil
 	}
 	constants := map[string]any{}
 	switch typed := value.(type) {
@@ -144,34 +145,35 @@ func (i *ebpfInstance) nativeConstantPlan(gc operators.GadgetContext, apply bool
 	case map[string]any:
 		constants = typed
 	default:
-		return nil, fmt.Errorf("invalid native constants %T", value)
+		return nil, nil, fmt.Errorf("invalid native constants %T", value)
 	}
-	applied := map[string]uint32{}
+	applied, values := map[string]uint32{}, map[string]uint64{}
 	for name, v := range constants {
 		var size uint32
-		switch v.(type) {
+		var number uint64
+		switch typed := v.(type) {
 		case uint32:
-			size = 4
+			size, number = 4, uint64(typed)
 		case uint64:
-			size = 8
+			size, number = 8, typed
 		default:
-			return nil, fmt.Errorf("native constant %s: invalid value %T", name, v)
+			return nil, nil, fmt.Errorf("native constant %s: invalid value %T", name, v)
 		}
 		variable, ok := i.collectionSpec.Variables[name]
 		if !ok {
 			continue
 		}
 		if !variable.Constant() || variable.Size() != size {
-			return nil, fmt.Errorf("native constant %s is not a %d-byte read-only constant", name, size)
+			return nil, nil, fmt.Errorf("native constant %s is not a %d-byte read-only constant", name, size)
 		}
 		if apply {
 			if err := variable.Set(v); err != nil {
-				return nil, fmt.Errorf("native constant %s: %w", name, err)
+				return nil, nil, fmt.Errorf("native constant %s: %w", name, err)
 			}
 		}
-		applied[name] = size
+		applied[name], values[name] = size, number
 	}
-	return applied, nil
+	return applied, values, nil
 }
 
 func (i *ebpfInstance) validateNativeResources(gc operators.GadgetContext) error {

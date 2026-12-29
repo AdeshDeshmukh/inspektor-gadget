@@ -92,6 +92,9 @@ type NativeResources struct {
 	// Constants are the NativeConstantsKey constants set in the
 	// collection (name -> byte size); absent names are not listed.
 	Constants map[string]uint32
+	// ConstantValues are the values of those constants: the ones the load
+	// will set (preflight) or has set (after load).
+	ConstantValues map[string]uint64
 }
 
 // NativeTailCall is one declared PROG_ARRAY slot: Map[Index] = Program.

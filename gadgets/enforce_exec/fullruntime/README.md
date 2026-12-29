@@ -692,7 +692,8 @@ product object and a new qualification.
   the `max_entries` of the 36 maps that grow with the count
   (`sharedBindingMapEntries`, `operators.NativeMapEntriesKey`) before the
   load, so the object and its digest are the same for every N. The node
-  starts only if the loaded object reports the constant set and every one
+  starts only if the loaded object reports the constant set to N
+  (`operators.NativeResources.ConstantValues`) and every one
   of those maps at the size for N (`validateSharedBindingMaps`). An object
   loaded without the constant has 0 bindings and refuses every slot.
   At most N containers are enforced: `Bind` number N+1 is refused with

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cilium/ebpf"
 	"github.com/spf13/viper"
 
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/operators"
@@ -191,8 +192,11 @@ func TestSharedStartNodeBindingCountRefusals(t *testing.T) {
 			m.MaxEntries = 32 * 512
 			r.Maps["se_exit_held_watch"] = m
 		}, "se_exit_held_watch has 16384 entries, 4 bindings need 2048"},
-		"no count constant":     {four, four, func(r *operators.NativeResources) { delete(r.Constants, SharedBindingCountConstant) }, SharedBindingCountConstant + " not set"},
-		"8-byte count constant": {four, four, func(r *operators.NativeResources) { r.Constants[SharedBindingCountConstant] = 8 }, SharedBindingCountConstant + " not set"},
+		"no count constant": {four, four, func(r *operators.NativeResources) { delete(r.Constants, SharedBindingCountConstant) }, SharedBindingCountConstant + " not set"},
+		// Right width, wrong value: the maps are for 4, the programs would use 8 slots.
+		"count 8, maps for 4":      {four, four, func(r *operators.NativeResources) { r.ConstantValues[SharedBindingCountConstant] = 8 }, "is 8 (reported true), the profile has 4 bindings"},
+		"count value not reported": {four, four, func(r *operators.NativeResources) { r.ConstantValues = nil }, "is 0 (reported false), the profile has 4 bindings"},
+		"8-byte count constant":    {four, four, func(r *operators.NativeResources) { r.Constants[SharedBindingCountConstant] = 8 }, SharedBindingCountConstant + " not set"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n, _, err := sharedBindingCountNode(t, tc.profile, tc.manifest, tc.edit)
@@ -243,5 +247,56 @@ func TestSharedProductImageGeometryBindingCount(t *testing.T) {
 	}
 	if err := instantiate(false, 4); !geometry(err) {
 		t.Errorf("a node that is not the product took 4 bindings of a 32-binding object: %v", err)
+	}
+}
+
+// TestSetSharedBindingCount: a spec takes any count up to the one it was
+// compiled for; a larger one is refused and nothing in the spec changes.
+func TestSetSharedBindingCount(t *testing.T) {
+	full := sharedProductTestProfile()
+	profile := func(n uint64) SharedProfile {
+		p, err := full.withBindings(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// A synthetic object compiled for 4 bindings, its count unset.
+	compiled, err := sharedBindingMapEntries(profile(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &ebpf.CollectionSpec{
+		Maps:      map[string]*ebpf.MapSpec{},
+		Variables: map[string]*ebpf.VariableSpec{SharedBindingCountConstant: {Name: SharedBindingCountConstant, SectionName: ".rodata", Value: make([]byte, 4)}},
+	}
+	for name, n := range compiled {
+		src.Maps[name] = &ebpf.MapSpec{Name: name, Type: ebpf.Array, KeySize: 4, ValueSize: 4, MaxEntries: n}
+	}
+	state := func(spec *ebpf.CollectionSpec) (uint32, map[string]uint32) {
+		var count uint32
+		if err := spec.Variables[SharedBindingCountConstant].Get(&count); err != nil {
+			t.Fatal(err)
+		}
+		entries := map[string]uint32{}
+		for name := range compiled {
+			entries[name] = spec.Maps[name].MaxEntries
+		}
+		return count, entries
+	}
+
+	spec := src.Copy()
+	if err := SetSharedBindingCount(spec, profile(8)); err == nil || !strings.Contains(err.Error(), "asks for 8 bindings, the object was compiled for 4") {
+		t.Fatalf("8 bindings on a 4-binding object: %v", err)
+	}
+	if count, entries := state(spec); count != 0 || !reflect.DeepEqual(entries, compiled) {
+		t.Fatalf("the refused call changed the spec: count %d, maps %v", count, entries)
+	}
+	if err := SetSharedBindingCount(spec, profile(2)); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := sharedBindingMapEntries(profile(2))
+	if count, entries := state(spec); count != 2 || !reflect.DeepEqual(entries, want) {
+		t.Fatalf("2 bindings: count %d, maps %v", count, entries)
 	}
 }

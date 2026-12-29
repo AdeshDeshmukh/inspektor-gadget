@@ -36,6 +36,7 @@ func sharedProductExactManifestFor(p SharedProfile) *operators.NativeResources {
 	r.Programs[sharedClassChangeCensusCommand] = operators.NativeProgramResource{Type: uint32(ebpf.Syscall)}
 	// A map sized by the binding count has the profile's entries
 	// (validateSharedBindingMaps).
+	r.ConstantValues = map[string]uint64{SharedBindingCountConstant: p.Bindings}
 	entries, err := sharedBindingMapEntries(p)
 	if err != nil {
 		panic(err)

@@ -2221,7 +2221,7 @@ func (n *NodeEnforcer) TeardownPendingWithdrawals() uint64 {
 // maps, programs and the tail-call slots (the product control re-validates
 // them against this copy at startup).
 func sharedAdmittedCopy(r *operators.NativeResources) *operators.NativeResources {
-	return &operators.NativeResources{Maps: maps.Clone(r.Maps), Programs: maps.Clone(r.Programs), TailCalls: slices.Clone(r.TailCalls), Constants: maps.Clone(r.Constants)}
+	return &operators.NativeResources{Maps: maps.Clone(r.Maps), Programs: maps.Clone(r.Programs), TailCalls: slices.Clone(r.TailCalls), Constants: maps.Clone(r.Constants), ConstantValues: maps.Clone(r.ConstantValues)}
 }
 
 // overlayDegraded is the node's overlay-layout-unavailable reason as a

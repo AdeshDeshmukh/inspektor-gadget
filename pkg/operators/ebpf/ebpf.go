@@ -235,6 +235,8 @@ type ebpfInstance struct {
 	nativeTxn bool
 	// nativeConstants are the NativeConstantsKey constants set (name -> size).
 	nativeConstants map[string]uint32
+	// nativeConstantValues are their values.
+	nativeConstantValues map[string]uint64
 
 	// rawDetachers undo BPF_PROG_ATTACH attachments that don't return a Link
 	// (sk_skb stream_parser/verdict). Run on Stop().
