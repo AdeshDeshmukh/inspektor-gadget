@@ -453,7 +453,7 @@ func squashSpace(s string) string {
 // profile allows, or than the hard limit of 64, is refused as
 // ErrSharedNativeUnavailable with both counts in the message.
 func TestCheckSharedPossibleCPUs(t *testing.T) {
-	profile := sharedProductImageProfile(128, 32)
+	profile := sharedProductImageProfile(512, 32)
 	for _, cpus := range []int{1, 2, 64} {
 		if err := checkSharedPossibleCPUs(cpus, profile); err != nil {
 			t.Fatalf("%d CPUs: %v", cpus, err)

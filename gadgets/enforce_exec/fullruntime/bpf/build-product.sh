@@ -2,7 +2,7 @@
 # Copyright 2026 The Inspektor Gadget authors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds the shared product object g19pkg128.bpf.o: ONE CO-RE
+# Builds the shared product object g19pkg512.bpf.o: ONE CO-RE
 # object per profile for every kernel (compiled against one vmlinux.h,
 # relocated at load), with the LSM-only exec outcome
 # (ENFORCE_EXEC_D1_LSM_ONLY). With --check it compiles each object a second
@@ -12,7 +12,7 @@
 #
 # Usage: build-product.sh [--check] [OUTDIR]     (default OUTDIR: a temp dir)
 #   ENFORCE_EXEC_PRODUCT_BINDINGS  measurement only: the binding count of the
-#     profile (default 32, the product). Any other count builds g19pkg128b<N>
+#     profile (default 32, the product). Any other count builds g19pkg512b<N>
 #     with every per-binding size scaled with it; never a product object.
 #   ENFORCE_EXEC_PRODUCT_ARCH  amd64 (default) or arm64: the target of the
 #           objects and its CO-RE header. The BPF bytecode does not
@@ -160,7 +160,7 @@ q() {
 		"-DSE_PROFILE_WORK_RETRIES=$(($2 < 16 ? $2 : 16))"
 }
 # The product profiles, in build order: name TASK WORK.
-PROFILES=("g19pkg128$suffix 128 32")
+PROFILES=("g19pkg512$suffix 512 32")
 
 # gadgets/common/root_barrier.h: the root barrier, included by the product
 # source with a relative path.

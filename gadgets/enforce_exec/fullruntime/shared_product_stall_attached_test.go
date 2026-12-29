@@ -79,7 +79,7 @@ print("r1=%d r2=%d" % (r1, r2))
 `
 
 const (
-	sharedStallHoldN = 140
+	sharedStallHoldN = 524 // over the product TASK quota (512)
 	sharedStallLateN = 20
 	sharedStallRate  = 190
 	sharedStallLoad  = 9 * time.Second

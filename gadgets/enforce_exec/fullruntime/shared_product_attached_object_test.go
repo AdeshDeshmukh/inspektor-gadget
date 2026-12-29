@@ -17,7 +17,7 @@ import (
 // different file or a missing file is refused, so the expected digest never
 // comes from the file alone.
 func TestRecordedProductObject(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "g19pkg128.bpf.o")
+	path := filepath.Join(t.TempDir(), "g19pkg512.bpf.o")
 	if err := os.WriteFile(path, []byte("object"), 0o644); err != nil {
 		t.Fatal(err)
 	}

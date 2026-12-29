@@ -1,6 +1,6 @@
 # Product object-load run
 
-Loads the shared product object (`g19pkg128.bpf.o`: one CO-RE object for
+Loads the shared product object (`g19pkg512.bpf.o`: one CO-RE object for
 every kernel) on a disposable test machine
 with any kernel (for example a DigitalOcean droplet), runs the product node
 tests there, then judges the result. The pass rule is strict: every expected
@@ -35,7 +35,7 @@ run loads BPF LSM programs and toggles ftrace.
 
 ```sh
 # On the workstation (needs Docker for build-product.sh's pinned container, and Go):
-export PRODUCT_LOAD_PROFILES="128"   # the default and only profile
+export PRODUCT_LOAD_PROFILES="512"   # the default and only profile
 host.sh build  /path/run-1
 host.sh remote /path/run-1 root@<droplet-ip>     # scp bundle, guest.sh as root, fetch results/kernel
 host.sh judge  /path/run-1
@@ -71,7 +71,7 @@ design without `IG_ENFORCE_EXEC_PRODUCT_OBJECTS` and
   (`build-product.sh --check` builds each object twice and requires the same
   bytes: 1 rebuild row; `cmd/productimages` writes `product-images.json`,
   whose objects become the bundle's `objects.tsv`), the layout
-  builder (one image, `local/shared-product:pkg128`; built twice
+  builder (one image, `local/shared-product:pkg512`; built twice
   in-process, then a second process must produce an identical layout), and
   the three userspace object tests with `IG_ENFORCE_EXEC_PRODUCT_OBJECTS`.
 - **kernel** (the test machine, as root): the bundle manifest, then the
@@ -96,7 +96,7 @@ design without `IG_ENFORCE_EXEC_PRODUCT_OBJECTS` and
     host refuses before any host run (the per-object refusals are unit
     tests).
 
-  Then, once on profile 128 and on its own node,
+  Then, once on profile 512 and on its own node,
   `TestSharedProductNodeFtraceNegativeAttached`: Ready goes NotReady naming
   ftrace while `kernel.ftrace_enabled=0`, Strict 126 is back after restore,
   Ready stays NotReady with the latched kernel witness (tasks of the window

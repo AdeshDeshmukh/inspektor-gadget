@@ -2,7 +2,7 @@
 
 This package is the shared CO-RE exec enforcement engine: one node-wide
 `NodeEnforcer` per node, started with `StartNode`, that loads one product
-object (`g19pkg128`, one CO-RE object for every kernel), binds up to two containers and publishes their compiled policies.
+object (`g19pkg512`, one CO-RE object for every kernel), binds up to two containers and publishes their compiled policies.
 `New()` is the data operator (`enforce-exec-owner`) that claims the shared
 node's host gadget; every other gadget gets no instance from it.
 
@@ -389,7 +389,7 @@ task on the node still pays for the syscall-tracepoint slow path that any
 kernel: per-kernel builds had identical instructions after CO-RE relocation
 and differed only in unrelocated placeholders and in the BTF/DWARF copied
 from each kernel's `vmlinux.h`. One object per architecture
-(`g19pkg128` for amd64 and for arm64) serves every kernel of that
+(`g19pkg512` for amd64 and for arm64) serves every kernel of that
 architecture. The overlay `private_data`
 layout is derived from the overlay BTF shape and relocated by the object
 (`struct ovl_file___se_image`), and `FMODE_BACKING`, a preprocessor constant
@@ -433,7 +433,7 @@ the node stops.
 **Building the objects.** `bpf/build-product.sh`
 builds the product object of one architecture
 (`ENFORCE_EXEC_PRODUCT_ARCH=amd64`, the default, or `arm64`;
-`g19pkg128`; one CO-RE object for every kernel) with the exact flag set of the
+`g19pkg512`; one CO-RE object for every kernel) with the exact flag set of the
 qualification build plus `ENFORCE_EXEC_D1_LSM_ONLY` (at neutral paths, see
 below), and `--check` compiles
 each object a second time and fails unless both are byte-identical. No
@@ -516,7 +516,7 @@ admits, each pulling the manifest of its architecture. The reference (tag)
 is not part of any digest.
 
 - **Images.** `SharedProductImages()` lists them without digests: one
-  image, `g19pkg128` (`enforce-exec-shared:g19pkg128`), with the objects'
+  image, `g19pkg512` (`enforce-exec-shared:g19pkg512`), with the objects'
   `SharedProfile`. `BuildSharedProductImage` returns a
   `BuiltSharedProductImage`: the image with its `Platforms` (arch, object
   sha256 and manifest digest, amd64 then arm64) and its `IndexDigest`. It
@@ -527,7 +527,7 @@ is not part of any digest.
   values are the qualification sizes: CompileBytes 8 MiB, TelemetryBytes
   4096, CandidateBytes 1 MiB, RolloutBytes 4096, PossibleCPUs 64 (see
   "Geometry limits" for the 64-CPU host limit). node-agent compiles in
-  `g19pkg128`.
+  `g19pkg512`.
 - **Names.** `enforce-exec-shared:<profile>`, tagged in a layout under its
   normalized name (`ghcr.io/inspektor-gadget/gadget/enforce-exec-shared:...`,
   like any short gadget name). The manifest-digest check is node-agent's,
@@ -684,13 +684,16 @@ product object and a new qualification.
 - **32 bindings per node** in every product object (`SE_PROFILE_BINDINGS=32`):
   at most 32 enforced containers per node. The 33rd `Bind` is refused with
   `ErrSharedBindingCapacity` (`TestSharedProductBindingCapacityAttached`).
-  The per-binding sizes are unchanged from the earlier 2-binding profile, so
-  the maps grow with the count: measured on 6.12.113 (amd64, 4 CPUs), the
-  product object's maps lock 55 MiB of kernel memory, about 1.7 MiB per
-  binding, allocated at start whether or not the slots are used. The route
+  The maps grow with the count and with the TASK quota: measured on 6.12.111
+  and 6.18.54 (amd64, `test/product-load/bindings-measure`), the product
+  object's maps lock 78 MiB of kernel memory (81.8 MB), about 2.4 MiB per
+  binding, allocated at start whether or not the slots are used. The earlier
+  128-TASK object locked 55 MiB; a TASK costs about 2.3 KiB. The route
   recycle program's verifier work grows with the count (its loop over the
   accepted-UID banks, 4 per binding): 137k of the 1M instruction limit at 32,
-  395k at 64, and above the limit at 128. A removed binding still counts until its route
+  395k at 64, and above the limit at 128. The locator's 14 slot bits
+  (`SE_OL_SLOT_BITS`) also bound the node at 16384 TASKs, which is exactly
+  32 bindings x 512: more bindings at this quota need a wider locator. A removed binding still counts until its route
   is recycled (its TASK credits returned), so a slot can be busy for a short
   time after `Remove`. On a live node, a binding removed before its first
   publication frees its route slot without withdrawing the cgroup, except after
@@ -700,9 +703,14 @@ product object and a new qualification.
   entry stays retained and counts toward binding capacity until teardown; a
   concurrent `Bind` can also briefly see `ErrSharedBindingCapacity` while pins
   close); non-live nodes keep their physical scopes until teardown.
-- **TASK and WORK per binding**: `g19pkg128` 128 / 32, the only product
-  profile, which node-agent uses. WORK bounds concurrent evaluations: 32 WORK give a burst of
-  15 concurrent births without a fail-closed refusal
+- **TASK and WORK per binding**: `g19pkg512` 512 / 32, the only product
+  profile, which node-agent uses. The TASK quota was 128 until SUB-10935;
+  512 costs two programs most of their verifier budget: the `task_alloc`
+  target (`opaque_real_owner_child_target_candidate`) verifies in 764k of
+  the 1M instructions and `opaque_real_adopt_task` in 718k (173k and 127k
+  at 128; 6.12.111 and 6.18.54, within 1 %). Every program loads, so every
+  call chain is within the 512-byte stack. WORK bounds concurrent
+  evaluations: 32 WORK give a burst of 15 concurrent births without a fail-closed refusal
   (`ConcurrentBirthCapacity`).
 - **A TASK is one task, so threads count.** Adoption adopts every thread
   in `cgroup.threads`; a container with more threads than the TASK quota at
@@ -716,12 +724,14 @@ How the host sees it:
 
 - binding capacity: `Bind` returns `ErrSharedBindingCapacity`; report it as
   the container's NotReady reason.
-- TASK capacity: there is **no per-binding reason**. Each refused (Strict) or
-  unevaluated (Audit) birth is counted in the node's fail-closed rate witness
-  (`quota-limit`), which `FailClosedHealth` turns into Degraded on any count
-  in 60 s and NotReady above 0.1 % over 5 min, node-wide. A per-binding
-  TASK-capacity reason would need a per-account witness; it is not
-  implemented.
+- TASK capacity: each refused (Strict) or unevaluated (Audit) birth at the
+  container's own TASK or WORK share is counted per binding
+  (`se_binding_roots`: `SharedBindingStatus.RefusedTask` / `RefusedWork`,
+  active for 60 s after the last refusal, and `OverLimitHeld` for an Audit
+  binding whose unchecked tasks still run; see "Fail-closed accounting").
+  The host reports it as the container's own limit. In the node's fail-closed
+  rate witness these refusals are the QUOTA cell (`quota-limit`), outside
+  Total: the node is Degraded while they happen and never NotReady for them.
 
 ### Host contract: binding, mode and withdrawal
 
@@ -1090,12 +1100,12 @@ The final-free physical-reuse fix (`se_of_withdraw_directory` in
 not of the rate witness: the object refuses to compile without it.
 
 For a measurement only, `ENFORCE_EXEC_PRODUCT_BINDINGS=<N>` makes
-`build-product.sh` build `g19pkg128b<N>`, with every per-binding size scaled
+`build-product.sh` build `g19pkg512b<N>`, with every per-binding size scaled
 to N bindings (TASK, WORK, inode facts, accepted UIDs, image roots, 2 policy
 objects and 4096 exit tombstones per binding). It is never a product object;
 the default (32) builds the product object.
 `test/product-load/bindings-measure` loads such an object and reports each
-program's verifier statistics and each map's memlock, and
+program's verifier statistics and stack frames and each map's memlock, and
 `TestBindingsLeakTickTiming` (build tag `bindings_measure`) times its leak
 tick with no check due (it fails if such a tick reads a charge) and one due
 charge scan of every binding.
@@ -1119,8 +1129,9 @@ User-approved G025 capacity thresholds:
     -DSE_PROFILE_WORK_RETRIES=16`
 
   The in-repo product shared build profile is separate: the product object
-  (`g19pkg128`, `candidate/gadget.yaml`) is **128/32** (G019 burst gate,
-  user decision: 8 burst streams zero-gated). `(W − 1) / 2 ≥ 8` needs
+  (`g19pkg512`, `candidate/gadget.yaml`) is **512/32**. TASK 512 is the
+  thread-sized quota (see "Geometry limits"). WORK 32 is the G019 burst gate
+  (user decision: 8 burst streams zero-gated). `(W − 1) / 2 ≥ 8` needs
   `W ≥ 17` and the verdict source requires a power-of-two WORK quota, so 32
   (capacity 15) is the smallest; it costs 32 more WORK slots per node
   (`se_opaque_work_payload` 19,456 B each: about +614 KiB of map values),
@@ -1138,7 +1149,7 @@ User-approved G025 capacity thresholds:
   WORK at once and the binding's managed parent retains one WORK, so the
   static bound is `(W − 1) / 2`.
   - **With the synchronous WORK return** (option C, below): `(W − 1) / 2`,
-    3 at 64/8, 7 at 128/16, **15 at the product's 128/32**, 15 at 256/32
+    3 at 64/8, 7 at 128/16, 15 at 128/32 and 256/32, **15 at the product's 512/32**
     (8 streams are zero-gated on the product; user decision: gate the
     conservative static bound). A WORK credit is held only from its charge
     until its settling program returns, never waiting for the userspace
@@ -1898,7 +1909,7 @@ User-approved G025 capacity thresholds:
     bindings keep revising (`TestProductCommanderNotStarvedAtDefault`).
     Cost (measured at two bindings): one more 256-cell policy object per node, one 80-byte
     `se_objects` entry and 256 288-byte `se_arena` cells: +74,836 bytes of
-    map keys and values (g19pkg128: 2,375,132 -> 2,449,968), independent of
+    map keys and values (the earlier 128/32 object g19pkg128: 2,375,132 -> 2,449,968), independent of
     the TASK/WORK profile; every program of every product object still
     loads under the verifier budget.
   - Open point (to verify on the VM): a reader of the RETIRING record
@@ -2860,7 +2871,7 @@ It is a refusal of one start, never an account fault.
 
 Measured rate: 45 `construct-failure` refusals in about 73 million start
 attempts (completed plus refused), across 12 runs of 180 s (10 fork, 2 exec) at
-24 vCPU with host load, object `g19pkg128`, on kernel 6.18.56.
+24 vCPU with host load, the earlier 128/32 object `g19pkg128`, on kernel 6.18.56.
 
 A lost race at the container's own share is its own limit: when every bounded
 attempt to take a WORK slot was lost inside the container's own WORK account,

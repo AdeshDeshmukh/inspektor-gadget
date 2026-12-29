@@ -32,16 +32,15 @@ const (
 )
 
 // sharedProductTestProfile is the geometry candidate/gadget.yaml
-// declares: the product q(128,32) object (g19pkg128), 32 bindings x 128 TASK /
+// declares: the product q(512,32) object (g19pkg512), 32 bindings x 512 TASK /
 // 32 WORK, with the product revision headroom (sharedProductPolicySlots) and
-// burst-sized tombstone table (which equals the legacy 32 x TASKS default at
-// this quota). G019 burst gate (user decision: 8 burst streams zero-gated):
+// burst-sized tombstone table. G019 burst gate (user decision: 8 burst streams zero-gated):
 // ConcurrentBirthCapacity(W, sync) = (W-1)/2 must be >= 8, so W >= 17, and
 // the WORK quota must be a power of two (the verdict source refuses any
 // other: se_owk_begin's frame), so W = 32 (capacity 15) is the smallest
 // product WORK quota; 16 gave 7.
 func sharedProductTestProfile() SharedProfile {
-	p := sharedProductProfileFor(128, 32)
+	p := sharedProductProfileFor(512, 32)
 	p.ExitTombstones = sharedProductExitTombstones
 	return p
 }
@@ -73,7 +72,7 @@ func sharedProductProfileFor(task, work uint64) SharedProfile {
 }
 
 // sharedProductProfileNamed is the product profile of the object of
-// profile name (128: the g19pkg<name> row of
+// profile name (512: the g19pkg<name> row of
 // sharedProductProfiles, in pin order) with the burst-sized tombstone
 // table, and its index in sharedProductProfiles.
 func sharedProductProfileNamed(name string) (SharedProfile, int, bool) {
@@ -101,7 +100,7 @@ func TestSharedProductProfileNamedMatchesImageProfile(t *testing.T) {
 			t.Errorf("profile %s geometry %v, the product image's %v", name, g, w)
 		}
 	}
-	if _, _, ok := sharedProductProfileNamed("g19pkg128"); ok {
+	if _, _, ok := sharedProductProfileNamed("g19pkg512"); ok {
 		t.Error("a full object name was accepted as a profile name")
 	}
 }
@@ -132,8 +131,8 @@ func sharedCandidateProfileFor(task, work uint64) SharedProfile {
 }
 
 // sharedCandidateObjectProfiles are the qualified object geometries
-// (build-g19pkg.sh q(64,8), q(128,16), q(128,32) (the product g19pkg128,
-// G019 burst gate), q(256,32), q(512,16)): the twin
+// (build-g19pkg.sh q(64,8), q(128,16), q(128,32), q(256,32), q(512,16) and
+// q(512,32) (the product g19pkg512, G019 burst gate)): the twin
 // policy objects with the legacy default tombstone table (qualification
 // objects) and with the product burst-sized one (product-source twins), and
 // the product policy objects with the burst-sized table (product objects);
@@ -141,7 +140,7 @@ func sharedCandidateProfileFor(task, work uint64) SharedProfile {
 func sharedCandidateObjectProfiles() []SharedProfile {
 	var out []SharedProfile
 	seen := map[[4]uint64]bool{}
-	for _, q := range [][2]uint64{{64, 8}, {128, 16}, {128, 32}, {256, 32}, {512, 16}} {
+	for _, q := range [][2]uint64{{64, 8}, {128, 16}, {128, 32}, {256, 32}, {512, 16}, {512, 32}} {
 		twin, twinProduct, product := sharedCandidateProfileFor(q[0], q[1]), sharedCandidateProfileFor(q[0], q[1]), sharedProductProfileFor(q[0], q[1])
 		twinProduct.ExitTombstones = sharedProductExitTombstones
 		product.ExitTombstones = sharedProductExitTombstones

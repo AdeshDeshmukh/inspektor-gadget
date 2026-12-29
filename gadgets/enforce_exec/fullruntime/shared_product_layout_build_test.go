@@ -39,7 +39,7 @@ import (
 //
 //   IG_ENFORCE_EXEC_PRODUCT_OBJECTS  the product object build-product.sh
 //                                    writes for the running architecture,
-//                                    g19pkg128.bpf.o
+//                                    g19pkg512.bpf.o
 //   IG_SHARED_PRODUCT_NEG_OBJECTS    optional: objects that are NOT product
 //                                    objects (another build of a product
 //                                    object), each imaged as
@@ -54,7 +54,7 @@ import (
 // every image's program layer must equal the object it was built from.
 // Without the env vars the test fails: it is only run on purpose.
 
-var sharedProductObjectName = regexp.MustCompile(`^g19pkg(128)\.bpf\.o$`)
+var sharedProductObjectName = regexp.MustCompile(`^g19pkg(512)\.bpf\.o$`)
 
 // sharedProductLayoutImage is one row of images.tsv.
 type sharedProductLayoutImage struct {
@@ -110,7 +110,7 @@ func buildSharedProductLayout(t *testing.T, dir string, objects map[string]strin
 		images = append(images, sharedProductLayoutImage{Profile: profile, Ref: ref, Object: filepath.Base(path), ObjectSHA256: digest})
 	}
 	// Negative images: objects that are not the product objects of this
-	// layout, packaged like a product image (profile 128 geometry) so the
+	// layout, packaged like a product image (profile 512 geometry) so the
 	// product StartNode, which expects the product object's digest, must
 	// refuse them on their digest.
 	for _, path := range negatives {
@@ -123,7 +123,7 @@ func buildSharedProductLayout(t *testing.T, dir string, objects map[string]strin
 		if slices.ContainsFunc(images, func(img sharedProductLayoutImage) bool { return img.ObjectSHA256 == digest }) {
 			t.Fatalf("negative %s: sha256 %s is a product object of this layout", path, digest)
 		}
-		p, _, _ := sharedProductProfileNamed("128")
+		p, _, _ := sharedProductProfileNamed("512")
 		name := strings.TrimSuffix(filepath.Base(path), ".bpf.o")
 		ref, err := buildSharedLayoutImage(t.Context(), store, elf, p, "local/shared-product-neg:"+name, arch)
 		if err != nil {
@@ -239,14 +239,14 @@ func TestBuildSharedProductLayout(t *testing.T) {
 	out := os.Getenv("IG_SHARED_PRODUCT_LAYOUT_OUT")
 	list := strings.FieldsFunc(os.Getenv("IG_ENFORCE_EXEC_PRODUCT_OBJECTS"), func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 	if out == "" || len(list) == 0 {
-		t.Fatal("set IG_SHARED_PRODUCT_LAYOUT_OUT and IG_ENFORCE_EXEC_PRODUCT_OBJECTS (the g19pkg128.bpf.o that build-product.sh writes for this architecture); this builder never skips")
+		t.Fatal("set IG_SHARED_PRODUCT_LAYOUT_OUT and IG_ENFORCE_EXEC_PRODUCT_OBJECTS (the g19pkg512.bpf.o that build-product.sh writes for this architecture); this builder never skips")
 	}
 	// One object, and one image, per profile.
 	objects := map[string]string{}
 	for _, path := range list {
 		m := sharedProductObjectName.FindStringSubmatch(filepath.Base(path))
 		if m == nil {
-			t.Fatalf("%s: want g19pkg128.bpf.o, the only product profile", path)
+			t.Fatalf("%s: want g19pkg512.bpf.o, the only product profile", path)
 		}
 		if _, dup := objects[m[1]]; dup {
 			t.Fatalf("%s: a second object for profile %s", path, m[1])

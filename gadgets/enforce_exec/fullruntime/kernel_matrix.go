@@ -237,7 +237,7 @@ func kernelTraceTargets() error {
 }
 
 // productKfuncs are the kfuncs the product object calls: the BTF extern
-// functions of g19pkg128, without __bpf_trap (see productOptionalKfuncs).
+// functions of g19pkg512, without __bpf_trap (see productOptionalKfuncs).
 // TestProductKfuncsMatchObjects keeps the list equal to the built objects.
 // The object's vmlinux.h declares every kfunc __weak, so a kfunc the kernel
 // lacks does not fail the link: its call is poisoned and the verifier

@@ -124,12 +124,12 @@ func TestSharedProductImageProfileMatchesQualification(t *testing.T) {
 // TestSharedProductImageName: the local reference scheme, and the
 // normalized name it is tagged with in a layout.
 func TestSharedProductImageName(t *testing.T) {
-	got := sharedProductImageName("g19pkg128")
-	if got != "enforce-exec-shared:g19pkg128" {
+	got := sharedProductImageName("g19pkg512")
+	if got != "enforce-exec-shared:g19pkg512" {
 		t.Fatalf("image name %q", got)
 	}
 	domain, remainder := oci.SplitIGDomain(got)
-	if domain+"/"+remainder != "ghcr.io/inspektor-gadget/gadget/enforce-exec-shared:g19pkg128" {
+	if domain+"/"+remainder != "ghcr.io/inspektor-gadget/gadget/enforce-exec-shared:g19pkg512" {
 		t.Fatalf("normalized %s/%s", domain, remainder)
 	}
 }

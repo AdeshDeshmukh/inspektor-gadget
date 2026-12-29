@@ -91,10 +91,11 @@ limits", "Host contract" and "Accepted residuals: root anchor and mounts"):
   refusal is reported as `ErrSharedNativeUnavailable` (fail closed), so
   there is no shared enforcement on it;
 - at most 32 enforced containers per node, and a fixed TASK quota per
-  container (128 in the `g19pkg128` object node-agent uses). Threads count
+  container (512 in the `g19pkg512` object node-agent uses). Threads count
   against it. The 33rd binding is refused with `ErrSharedBindingCapacity`;
-  TASK exhaustion is reported only node-wide, through the fail-closed rate
-  witness;
+  a container at its TASK quota is reported per binding
+  (`SharedBindingStatus.RefusedTask`), and the node is Degraded while a
+  container is refused at its own limit;
 - bind and publish before the container's init forks or execs; a Strict
   adoption refusal must fail the container start or report the binding
   unprotected (NotReady). A refused binding gives its slot back once its

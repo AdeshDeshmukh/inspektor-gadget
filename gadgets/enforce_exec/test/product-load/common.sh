@@ -7,9 +7,9 @@
 # test machine's own kernel.
 
 # The product profile (one CO-RE object and one image).
-PRODUCT_LOAD_ALL_PROFILES="128"
+PRODUCT_LOAD_ALL_PROFILES="512"
 # The profile that also runs the ftrace negative.
-PRODUCT_LOAD_FTRACE_PROFILE=128
+PRODUCT_LOAD_FTRACE_PROFILE=512
 product_object() { echo "g19pkg$1.bpf.o"; }           # profile
 product_image() { echo "local/shared-product:pkg$1"; } # profile (the layout builder's reference)
 

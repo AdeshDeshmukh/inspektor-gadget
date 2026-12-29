@@ -24,7 +24,7 @@ import (
 func TestProductKfuncsMatchObjects(t *testing.T) {
 	list := strings.FieldsFunc(os.Getenv("IG_ENFORCE_EXEC_PRODUCT_OBJECTS"), func(r rune) bool { return r == ',' })
 	if len(list) == 0 {
-		t.Fatal("set IG_ENFORCE_EXEC_PRODUCT_OBJECTS to the g19pkg128.bpf.o objects that build-product.sh writes; this test never skips")
+		t.Fatal("set IG_ENFORCE_EXEC_PRODUCT_OBJECTS to the g19pkg512.bpf.o objects that build-product.sh writes; this test never skips")
 	}
 	want := slices.Concat(productKfuncs, productOptionalKfuncs)
 	slices.Sort(want)
