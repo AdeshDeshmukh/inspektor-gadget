@@ -98,11 +98,20 @@ func sharedInstallBindingCount(gc operators.GadgetContext, p SharedProfile) {
 // object themselves (the load check and the measurement tool). A spec without
 // the count constant or without one of the sized maps, or a profile with
 // more bindings than the object was compiled for (its se_routes entries), is
-// refused and leaves spec unchanged.
+// refused and leaves spec unchanged. A spec is sized once: a spec whose count
+// is already set is refused (its se_routes no longer shows the compiled
+// limit), so size a fresh copy of the loaded spec instead.
 func SetSharedBindingCount(spec *ebpf.CollectionSpec, p SharedProfile) error {
 	v, ok := spec.Variables[SharedBindingCountConstant]
 	if !ok || !v.Constant() || v.Size() != 4 {
 		return fmt.Errorf("object has no 4-byte constant %s", SharedBindingCountConstant)
+	}
+	var set uint32
+	if err := v.Get(&set); err != nil {
+		return fmt.Errorf("reading %s: %w", SharedBindingCountConstant, err)
+	}
+	if set != 0 {
+		return fmt.Errorf("spec already sized for %d bindings; size a fresh copy", set)
 	}
 	if routes := spec.Maps["se_routes"]; routes != nil && p.Bindings > uint64(routes.MaxEntries) {
 		return fmt.Errorf("profile asks for %d bindings, the object was compiled for %d", p.Bindings, routes.MaxEntries)

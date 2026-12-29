@@ -299,4 +299,15 @@ func TestSetSharedBindingCount(t *testing.T) {
 	if count, entries := state(spec); count != 2 || !reflect.DeepEqual(entries, want) {
 		t.Fatalf("2 bindings: count %d, maps %v", count, entries)
 	}
+	// Sized once: a second call on the same spec is refused unchanged (its
+	// se_routes shows 2, not the compiled 4); a fresh copy takes 4.
+	if err := SetSharedBindingCount(spec, profile(4)); err == nil || !strings.Contains(err.Error(), "already sized for 2 bindings") {
+		t.Fatalf("second sizing of one spec: %v", err)
+	}
+	if count, entries := state(spec); count != 2 || !reflect.DeepEqual(entries, want) {
+		t.Fatalf("the refused second call changed the spec: count %d, maps %v", count, entries)
+	}
+	if err := SetSharedBindingCount(src.Copy(), profile(4)); err != nil {
+		t.Fatalf("4 bindings on a fresh copy of the 4-binding object: %v", err)
+	}
 }
